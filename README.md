@@ -28,6 +28,7 @@
 - **18 harnesses:** Claude Code (including subagents), Codex, OpenCode, Gemini CLI, Qwen Code, GitHub Copilot CLI, DeepSeek Harness, Amp, Goose, Kimi CLI, Grok CLI and more, detected automatically.
 - **Cost:** API-equivalent spend from public list prices, including cache rates and long-context tiers.
 - **Insight:** contribution heatmaps, daily tokens or cost per harness, cache hit rates, streaks, peak hours and a sortable per-model table.
+- **Diagnostics:** per-provider usage and API-equivalent cost for each weekly reset cycle (set to the hour), averages, spending trend, projection of the running cycle, and a subsidy multiplier from the monthly plan price.
 - **Ranges:** 7 days, 30 days, 90 days, 1 year, all time, or a custom date range.
 - **Private:** reads local log files read-only; the only network request is an optional daily price refresh.
 
@@ -43,3 +44,7 @@ pnpm tauri build
 ```
 
 Provider adapters, data locations and pricing rules are documented in [`src-tauri/src/providers/`](src-tauri/src/providers/). Parsing and deduplication follow [ccusage](https://github.com/ccusage/ccusage); provider logos come from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT).
+
+### Evernight exports
+
+Export usage from Evernight Settings → Usage. In TokenStats Settings, add an Evernight provider and select the exported JSONL file or its directory. You can also use the default `%LOCALAPPDATA%/Evernight/usage-exports` directory or set `EVERNIGHT_USAGE_DIR`. Overlapping exports are deduplicated. The Evernight credits table reports Normal and Crimson credits without converting them to USD.

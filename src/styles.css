@@ -1273,3 +1273,296 @@ table.models tbody tr:hover {
 .card.kpis {
   background: var(--border);
 }
+
+/* ------------------------------------------------------------- diagnostics */
+.topbar .segmented[aria-label='View'] {
+  margin-left: 4px;
+}
+main.diag {
+  gap: 14px;
+}
+.diag-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(280px, 1.3fr) minmax(240px, 1fr);
+  gap: 14px 22px;
+  padding: 14px 16px 12px;
+  align-items: end;
+}
+.diag-controls .field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.diag-controls .field > span {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.diag-controls select,
+.diag-controls input[type='number'] {
+  height: 32px;
+  max-width: none;
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 0 9px;
+  font-size: 13px;
+  color: var(--text);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.diag-controls select:hover,
+.diag-controls input:hover {
+  border-color: var(--text-3);
+}
+.diag-controls select:focus-visible,
+.diag-controls input:focus-visible {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand) 22%, transparent);
+}
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.field-row .muted {
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.field-row.price .adorn {
+  color: var(--text-2);
+  font-weight: 600;
+  margin-right: -2px;
+}
+.field-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.field-note.pad,
+.muted.pad {
+  margin: 8px 0 0;
+}
+.diag-kpis {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.diag-kpis .kpi:nth-child(2) {
+  background: linear-gradient(180deg, var(--card-hi), transparent 90px), var(--surface);
+}
+.diag-kpis .kpi:nth-child(2) .value {
+  background: none;
+  color: var(--text);
+  font-size: 21px;
+}
+.diag-kpis .kpi:nth-child(2):hover {
+  background: var(--surface-2);
+}
+.diag-kpis .value.rising {
+  color: #d9534f;
+}
+.diag-kpis .value.falling {
+  color: #2f9e62;
+}
+.diag-kpis .kpi:nth-child(5) .value {
+  -webkit-text-fill-color: currentColor;
+}
+.diag-row {
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+  align-items: stretch;
+}
+.diag-legend {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.diag-legend .lg {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.lg.complete {
+  background: var(--brand);
+}
+.lg.current {
+  background: color-mix(in oklab, var(--brand) 55%, var(--surface));
+}
+.lg.partial {
+  background: color-mix(in oklab, var(--text-3) 50%, var(--surface));
+}
+.lg.proj {
+  background: transparent;
+  border: 1.5px dashed var(--brand);
+}
+.lg.avg,
+.lg.trend {
+  height: 0 !important;
+  width: 16px !important;
+  border-radius: 0 !important;
+  border-top: 2px dashed var(--text-3);
+}
+.lg.trend {
+  border-top: 2px solid var(--text);
+}
+.chart .bar-complete {
+  fill: var(--brand);
+}
+.chart .bar-current {
+  fill: color-mix(in oklab, var(--brand) 55%, var(--surface));
+}
+.chart .bar-partial {
+  fill: color-mix(in oklab, var(--text-3) 50%, var(--surface));
+}
+.chart .bar-proj {
+  fill: color-mix(in oklab, var(--brand) 8%, transparent);
+  stroke: var(--brand);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+.chart .avg-line {
+  stroke: var(--text-3);
+  stroke-width: 1.2;
+  stroke-dasharray: 5 4;
+}
+.chart .avg-label {
+  fill: var(--text-2);
+  font-weight: 600;
+}
+.chart .trend-line {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.8;
+}
+.chart .bar-hit:hover {
+  fill: color-mix(in oklab, var(--brand) 7%, transparent);
+}
+.subsidy {
+  display: flex;
+  flex-direction: column;
+}
+.mult {
+  margin: 8px 0 12px;
+}
+.mult-value {
+  font: 700 44px/1 var(--font-display);
+  letter-spacing: -0.03em;
+  background: linear-gradient(90deg, var(--brand-2), var(--brand));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.mult-sub {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.compare {
+  display: grid;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.cmp-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.cmp-row b {
+  text-align: right;
+  color: var(--text);
+  font-weight: 600;
+}
+.cmp-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.cmp-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--text-3);
+}
+.cmp-bar i.value {
+  background: linear-gradient(90deg, var(--brand-2), var(--brand));
+}
+.facts {
+  margin: 0;
+  display: grid;
+  border-top: 1px solid var(--border);
+}
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.facts > div:last-child {
+  border-bottom: 0;
+}
+.facts dt {
+  color: var(--text-2);
+}
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.facts dd.good {
+  color: #2f9e62;
+}
+.facts dd.bad {
+  color: #d9534f;
+}
+.diag-table td.left,
+.diag-table th.left {
+  text-align: left;
+}
+.diag-table td.up {
+  color: #d9534f;
+}
+.diag-table td.down {
+  color: #2f9e62;
+}
+.diag-table tr.current td {
+  background: color-mix(in oklab, var(--brand) 5%, transparent);
+}
+.diag-table tr.partial td {
+  color: var(--text-3);
+}
+.chip.st {
+  --c: var(--text-3);
+}
+.chip.st.ok {
+  --c: #2f9e62;
+}
+.chip.st.cur {
+  --c: var(--brand);
+}
+@media (max-width: 1320px) {
+  .diag-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1100px) {
+  .diag-row,
+  .diag-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .diag-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -5,7 +5,7 @@ use crate::providers::{kind_info, ProviderConfig};
 use crate::pricing::Pricing;
 use chrono::{Local, TimeZone, Timelike};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Serialize)]
 pub struct HarnessInfo {
@@ -45,6 +45,10 @@ pub struct DayRow(pub u32, pub u8, pub u32, pub [u64; 5], pub f64, pub u32);
 #[derive(Serialize)]
 pub struct ActivityRow(pub u32, pub u8, pub [u32; 24], pub u32);
 
+/// Per (hour, harness): hour index (day index * 24 + local hour), tokens, cost, responses.
+#[derive(Serialize)]
+pub struct HourRow(pub u32, pub u8, pub u64, pub f64, pub u32);
+
 /// Per session: harness, project, start ms, end ms, messages, tokens, cost, active day indexes.
 #[derive(Serialize)]
 pub struct SessionRow(pub u8, pub String, pub i64, pub i64, pub u32, pub u64, pub f64, pub Vec<u32>);
@@ -61,7 +65,9 @@ pub struct Report {
     pub harnesses: Vec<HarnessInfo>,
     pub models: Vec<ModelInfo>,
     pub days: Vec<DayRow>,
+    pub evernight_credits: Vec<(u32, u32, String, u64)>,
     pub activity: Vec<ActivityRow>,
+    pub hourly: Vec<HourRow>,
     pub sessions: Vec<SessionRow>,
 }
 
@@ -85,6 +91,7 @@ pub fn build(data: &[(ProviderConfig, HarnessData)], pricing: &Pricing, scan_ms:
     let mut model_ix: HashMap<(u8, String, Option<String>), u32> = HashMap::new();
     let mut days: BTreeMap<(u32, u8, u32), ([u64; 5], f64, u32)> = BTreeMap::new();
     let mut activity: BTreeMap<(u32, u8), ([u32; 24], u32)> = BTreeMap::new();
+    let mut hourly: BTreeMap<(u32, u8), (u64, f64, u32)> = BTreeMap::new();
     struct Sess {
         project: String,
         start: i64,
@@ -96,6 +103,8 @@ pub fn build(data: &[(ProviderConfig, HarnessData)], pricing: &Pricing, scan_ms:
     }
     let mut sessions: HashMap<(u8, String), Sess> = HashMap::new();
     let mut harnesses = Vec::new();
+    let mut credit_rows = BTreeMap::<(u32, u32, String), u64>::new();
+    let mut seen_evernight = HashSet::new();
 
     for (hk, (cfg, d)) in data.iter().enumerate() {
         let hk = hk as u8;
@@ -116,9 +125,13 @@ pub fn build(data: &[(ProviderConfig, HarnessData)], pricing: &Pricing, scan_ms:
         for e in &d.entries {
             let Some((day, hour)) = local_day_hour(e.ts).filter(|_| e.ts > 946_684_800_000) else { continue };
             let di = day_ix(day);
+            let credit = d.evernight_credits.get(&e.session);
+            if credit.is_some() && !seen_evernight.insert(e.session.as_str()) {
+                continue;
+            }
             let key = (hk, e.model.clone(), e.provider.clone());
             let mi = *model_ix.entry(key).or_insert_with(|| {
-                let found = pricing.find(&e.model, e.provider.as_deref());
+                let found = if credit.is_some() { None } else { pricing.find(&e.model, e.provider.as_deref()) };
                 models.push(ModelInfo {
                     name: e.model.clone(),
                     harness: hk,
@@ -133,15 +146,20 @@ pub fn build(data: &[(ProviderConfig, HarnessData)], pricing: &Pricing, scan_ms:
                 });
                 (models.len() - 1) as u32
             });
-            let cost = match e.stored_cost.filter(|c| *c > 0.0) {
-                Some(c) => {
-                    models[mi as usize].stored_cost = true;
-                    c
+            let cost = if let Some((pool, amount)) = credit {
+                *credit_rows.entry((di, mi, pool.clone())).or_default() += amount;
+                0.0
+            } else {
+                match e.stored_cost.filter(|c| *c > 0.0) {
+                    Some(c) => {
+                        models[mi as usize].stored_cost = true;
+                        c
+                    }
+                    None => pricing
+                        .find(&e.model, e.provider.as_deref())
+                        .map(|(_, p)| Pricing::cost(&p, &e.usage))
+                        .unwrap_or(0.0),
                 }
-                None => pricing
-                    .find(&e.model, e.provider.as_deref())
-                    .map(|(_, p)| Pricing::cost(&p, &e.usage))
-                    .unwrap_or(0.0),
             };
             let u = &e.usage;
             let row = days.entry((di, hk, mi)).or_insert(([0; 5], 0.0, 0));
@@ -153,6 +171,11 @@ pub fn build(data: &[(ProviderConfig, HarnessData)], pricing: &Pricing, scan_ms:
             row.1 += cost;
             row.2 += 1;
             activity.entry((di, hk)).or_insert(([0; 24], 0)).0[hour as usize] += 1;
+            let h = hourly.entry((di * 24 + hour, hk)).or_insert((0, 0.0, 0));
+            h.0 += u.total();
+            h.1 += cost;
+            h.2 += 1;
+            if credit.is_some() { continue; }
             let s = sessions.entry((hk, e.session.clone())).or_insert_with(|| Sess {
                 project: e.project.clone(),
                 start: e.ts,
@@ -194,7 +217,9 @@ pub fn build(data: &[(ProviderConfig, HarnessData)], pricing: &Pricing, scan_ms:
         harnesses,
         models,
         days: days.into_iter().map(|((d, h, m), (t, c, n))| DayRow(d, h, m, t, (c * 1e6).round() / 1e6, n)).collect(),
+        evernight_credits: credit_rows.into_iter().map(|((day, model, pool), amount)| (day, model, pool, amount)).collect(),
         activity: activity.into_iter().map(|((d, h), (hrs, p))| ActivityRow(d, h, hrs, p)).collect(),
+        hourly: hourly.into_iter().map(|((x, h), (t, c, n))| HourRow(x, h, t, (c * 1e6).round() / 1e6, n)).collect(),
         sessions: sessions
             .into_iter()
             .map(|((h, _), s)| SessionRow(h, s.project, s.start, s.end, s.messages, s.tokens, (s.cost * 1e6).round() / 1e6, s.days.into_iter().collect()))

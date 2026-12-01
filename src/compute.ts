@@ -61,6 +61,12 @@ export interface DaySeries {
   messages: Float64Array;
 }
 
+export interface HourSeries {
+  tokens: Float64Array;
+  cost: Float64Array;
+  responses: Float64Array;
+}
+
 export interface ModelRow {
   name: string;
   harnesses: number[];
@@ -151,6 +157,24 @@ export class Analytics {
       s.messages[d] += prompts;
     }
     this.series.set(h, s);
+    return s;
+  }
+
+  private hours = new Map<number, HourSeries>();
+
+  /** Hourly series for a harness index (or -1 for all). Index = day index * 24 + local hour. */
+  hourSeries(h: number): HourSeries {
+    const cached = this.hours.get(h);
+    if (cached) return cached;
+    const n = this.length * 24;
+    const s: HourSeries = { tokens: new Float64Array(n), cost: new Float64Array(n), responses: new Float64Array(n) };
+    for (const [ix, hh, tokens, cost, responses] of this.report.hourly ?? []) {
+      if ((h !== -1 && hh !== h) || ix >= n) continue;
+      s.tokens[ix] += tokens;
+      s.cost[ix] += cost;
+      s.responses[ix] += responses;
+    }
+    this.hours.set(h, s);
     return s;
   }
 

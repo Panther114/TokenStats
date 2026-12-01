@@ -42,7 +42,10 @@ export interface Report {
   harnesses: HarnessInfo[];
   models: ModelInfo[];
   days: DayRow[];
+  evernight_credits?: [day: number, model: number, pool: string, microcredits: number][];
   activity: ActivityRow[];
+  /** [hour index (day index * 24 + local hour), harness, tokens, cost, responses] */
+  hourly?: [number, number, number, number, number][];
   sessions: SessionRow[];
 }
 

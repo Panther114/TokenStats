@@ -3,6 +3,7 @@ import { appReady, appVersion, getProviders, loadReport, refreshPricing, resetPr
 import { cumulativeChart, heatmap, hideTip, hourBars, stackedBars, widthHint, type Series } from './charts';
 import { Analytics, RANGES, isoDay, parseDay, rangeWindow, type CustomRange, type Metric, type ModelRow, type RangeKey, type Totals, type Window } from './compute';
 import { compact, dateShort, duration, esc, hourLabel, hourRange, int, pct, pct2, rate, relativeTime, usd } from './format';
+import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, diagnose, kpisHtml, subsidyHtml, tableHtml, type DiagCfg } from './diagnostics';
 import { icon } from './icons';
 import type { CatalogEntry, ProviderConfig, Report } from './types';
 
@@ -18,9 +19,12 @@ interface Settings {
   weekStart: 0 | 1;
   heatmapColor: string | null;
   pricingCheckedAt: number;
+  diagProvider: string;
+  diagMetric: 'cost' | 'tokens';
+  diagCfg: Record<string, DiagCfg>;
 }
 
-const DEFAULTS: Settings = { theme: 'system', range: '30d', metric: 'tokens', dailyMetric: 'tokens', spendScale: 'linear', custom: null, weekStart: 1, heatmapColor: null, pricingCheckedAt: 0 };
+const DEFAULTS: Settings = { theme: 'system', range: '30d', metric: 'tokens', dailyMetric: 'tokens', spendScale: 'linear', custom: null, weekStart: 1, heatmapColor: null, pricingCheckedAt: 0, diagProvider: 'all', diagMetric: 'cost', diagCfg: {} };
 const STORE_KEY = 'tokenstats.settings.v2';
 
 function loadSettings(): Settings {
@@ -55,6 +59,7 @@ const HEATMAP_PRESETS: { name: string; color: string | null }[] = [
 
 let report: Report | null = null;
 let A: Analytics | null = null;
+let view: 'dashboard' | 'diagnostics' = 'dashboard';
 let loading = false;
 let lastLoad = 0;
 let loadError: string | null = null;
@@ -107,6 +112,12 @@ function render(): void {
     bindChrome();
     return;
   }
+  if (view === 'diagnostics') {
+    app.innerHTML = `${topbar()}<main class="diag">${diagnosticsPage()}</main>${drawer()}`;
+    bindChrome();
+    drawDiagChart();
+    return;
+  }
   const w = currentWindow();
   const all = A.totals(-1, w);
   const per = report.harnesses.map((_, i) => A!.totals(i, w));
@@ -132,10 +143,92 @@ function render(): void {
     </section>
     ${dailySection(w)}
     ${modelsSection(w)}
+    ${evernightCredits(w)}
     ${footer()}
   </main>${drawer()}`;
   bindChrome();
   drawCharts(w, all);
+}
+
+/* ------------------------------------------------------------- diagnostics */
+
+function diagTarget(): { index: number; key: string } {
+  const i = report!.harnesses.findIndex((h) => h.id === settings.diagProvider);
+  return i < 0 ? { index: -1, key: 'all' } : { index: i, key: settings.diagProvider };
+}
+
+function diagCfg(): DiagCfg {
+  return settings.diagCfg[diagTarget().key] ?? DEFAULT_DIAG;
+}
+
+function setDiagCfg(patch: Partial<DiagCfg>): void {
+  settings.diagCfg[diagTarget().key] = { ...diagCfg(), ...patch };
+  saveSettings();
+}
+
+function diagnosticsPage(): string {
+  const t = diagTarget();
+  const cfg = diagCfg();
+  const label = t.index < 0 ? 'All providers' : report!.harnesses[t.index].label;
+  const providersList = report!.harnesses.map((h, index) => ({ index, label: h.label })).filter((p) => report!.harnesses[p.index].found);
+  return `<section>
+    <div class="section-head"><div><h2>Diagnostics</h2><p class="sub">Weekly reset-cycle spending, trend and plan subsidy · ${esc(label)}</p></div></div>
+    ${controlsHtml(providersList, String(t.index), cfg, settings.weekStart)}
+  </section>
+  <div id="diag-body">${diagBody()}</div>`;
+}
+
+function diagBody(): string {
+  const d = diagnose(A!, diagTarget().index, diagCfg());
+  const empty = !d.firstData;
+  if (empty) return `<div class="card card-pad notice">No usage has been recorded for this provider.</div>`;
+  return `${kpisHtml(d)}
+    <section class="chart-row diag-row">
+      ${chartCardHtml(settings.diagMetric)}
+      ${subsidyHtml(d, diagCfg().price)}
+    </section>
+    <section>
+      <div class="section-head"><div><h2>Reset cycles</h2><p class="sub">Each row spans seven days from the configured reset · usage recorded since ${dateShort(d.firstData!)}</p></div></div>
+      ${tableHtml(d, settings.diagMetric)}
+    </section>`;
+}
+
+function drawDiagChart(): void {
+  const host = document.getElementById('diag-chart');
+  if (!host || !A || !report) return;
+  cycleChart(host, diagnose(A, diagTarget().index, diagCfg()), settings.diagMetric);
+}
+
+function refreshDiagBody(): void {
+  hideTip();
+  const body = document.getElementById('diag-body');
+  if (!body) return;
+  body.innerHTML = diagBody();
+  drawDiagChart();
+}
+
+function bindDiagnostics(): void {
+  const on = (id: string, ev: string, fn: (el: HTMLInputElement | HTMLSelectElement) => void) =>
+    document.getElementById(id)?.addEventListener(ev, (e) => fn(e.target as HTMLInputElement));
+  on('diag-provider', 'change', (el) => {
+    settings.diagProvider = Number(el.value) < 0 ? 'all' : report!.harnesses[Number(el.value)].id;
+    saveSettings();
+    render();
+  });
+  on('diag-weekday', 'change', (el) => {
+    setDiagCfg({ weekday: Number(el.value) });
+    refreshDiagBody();
+  });
+  on('diag-hour', 'change', (el) => {
+    setDiagCfg({ hour: Number(el.value) });
+    refreshDiagBody();
+  });
+  on('diag-price', 'input', (el) => {
+    const v = parseFloat(el.value);
+    setDiagCfg({ price: Number.isFinite(v) && v >= 0 ? v : null });
+    const card = document.getElementById('diag-subsidy');
+    if (card) swap('diag-subsidy', subsidyHtml(diagnose(A!, diagTarget().index, diagCfg()), diagCfg().price));
+  });
 }
 
 function dailyTitle(): string {
@@ -174,10 +267,13 @@ function topbar(): string {
     <div class="brand">${ICON.logo}<span>TokenStats</span>${version ? `<span class="version num">v${esc(version)}</span>` : ''}</div>
     ${status}
     <div class="spacer"></div>
-    <div class="segmented" role="group" aria-label="Time range">${RANGES.map(
+    <div class="segmented" role="group" aria-label="View">${(['dashboard', 'diagnostics'] as const)
+      .map((v) => `<button data-view="${v}" aria-pressed="${view === v}">${v === 'dashboard' ? 'Dashboard' : 'Diagnostics'}</button>`)
+      .join('')}</div>
+    ${view === 'dashboard' ? `<div class="segmented" role="group" aria-label="Time range">${RANGES.map(
       (r) => `<button data-range="${r.key}" aria-pressed="${settings.range === r.key}">${r.label}</button>`,
     ).join('')}</div>
-    ${settings.range === 'custom' ? customInputs() : ''}
+    ${settings.range === 'custom' ? customInputs() : ''}` : ''}
     <button class="icon-btn ${loading ? 'spin' : ''}" id="refresh" title="Refresh (rescan changed files)" aria-label="Refresh">${ICON.refresh}</button>
     <button class="icon-btn" id="open-settings" title="Settings" aria-label="Settings">${ICON.settings}</button>
   </header>`;
@@ -276,6 +372,22 @@ function harnessSection(per: Totals[]): string {
   </section>`;
 }
 
+function evernightCredits(w: Window): string {
+  const credits = report!.evernight_credits ?? [];
+  if (!report!.harnesses.some(h => h.kind === 'evernight')) return '';
+  const rows = credits.filter(([day]) => day >= w.start && day <= w.end).reverse();
+  return `<section>
+    <div class="section-head"><div><h2>Evernight credits</h2><p class="sub">${rangeText(w)}</p></div></div>
+    <div class="card table-scroll"><table class="models">
+      <thead><tr><th>Day</th><th>Model</th><th>Pool</th><th>Credits spent</th></tr></thead>
+      <tbody>${rows.map(([day, model, pool, microcredits]) => `<tr><td>${dateShort(A!.cal.date(day))}</td>
+        <td>${esc(report!.models[model].name)}</td><td>${pool === 'crimson' ? 'Crimson' : 'Normal'}</td>
+        <td>${(microcredits / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 })}</td></tr>`).join('')
+        || '<tr><td colspan="4">No Evernight credits in this range.</td></tr>'}</tbody>
+    </table></div>
+  </section>`;
+}
+
 function modelsSection(w: Window): string {
   const rows = A!.models(w, modelFilter);
   const totalTokens = rows.reduce((a, r) => a + r.tokens, 0) || 1;
@@ -297,9 +409,10 @@ function modelsSection(w: Window): string {
     ? rows
         .map((r) => {
           const p = r.price;
+          const ledgerOnly = r.harnesses.every(h => report!.harnesses[h].kind === "evernight");
           const sub = r.providers.join(', ');
-          const pricedAs = r.priceKey ? `Priced as ${r.priceKey}` : 'No public API price';
-          const rates = p
+          const pricedAs = ledgerOnly ? "Evernight ledger" : r.priceKey ? `Priced as ${r.priceKey}` : 'No public API price';
+          const rates = ledgerOnly ? '<span class="muted">Evernight credits</span>' : p
             ? `<div class="rates num" title="Input ${rate(p[0])} · Output ${rate(p[1])} · Cache read ${rate(p[3])} · Cache write ${rate(p[2])}${r.long ? ` · Above ${compact(r.long[2])} context: input ${rate(r.long[0])}, output ${rate(r.long[1])}` : ''}">${rate(p[0])} / ${rate(p[1])} <span class="muted">· ${rate(p[3])} / ${rate(p[2])}${r.long ? ' · tiered' : ''}</span></div>`
             : r.storedCost
               ? `<span class="muted">Recorded by harness</span>`
@@ -314,7 +427,7 @@ function modelsSection(w: Window): string {
             <td>${pct2(r.cacheHitRate)}</td>
             <td><div class="share" title="${int(r.tokens)} tokens"><span>${compact(r.tokens)}</span><span class="bar"><span style="width:${((r.tokens / totalTokens) * 100).toFixed(1)}%"></span></span></div></td>
             <td style="text-align:left">${rates}</td>
-            <td><b>${usd(r.cost)}</b></td>
+            <td><b>${ledgerOnly ? "—" : usd(r.cost)}</b></td>
           </tr>`;
         })
         .join('')
@@ -494,6 +607,7 @@ function bindChrome(): void {
     rerenderKeepingDrawer();
   });
   bindProviders(rerenderKeepingDrawer);
+  bindDiagnostics();
   app.querySelectorAll<HTMLButtonElement>('[data-week]').forEach((b) =>
     b.addEventListener('click', () => {
       settings.weekStart = Number(b.dataset.week) as 0 | 1;
@@ -523,10 +637,18 @@ function bindChrome(): void {
 
 /** One delegated listener for the dashboard toggles; each updates only what it affects. */
 app.addEventListener('click', (e) => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-range],[data-daily],[data-spend-scale],[data-metric],[data-mfilter],[data-sort]');
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-view],[data-diag-metric],[data-range],[data-daily],[data-spend-scale],[data-metric],[data-mfilter],[data-sort]');
   if (!t || !report || !A) return;
   const d = t.dataset;
-  if (d.range !== undefined) {
+  if (d.view !== undefined) {
+    view = d.view as typeof view;
+    render();
+    window.scrollTo(0, 0);
+  } else if (d.diagMetric !== undefined) {
+    settings.diagMetric = d.diagMetric as Settings['diagMetric'];
+    saveSettings();
+    refreshDiagBody();
+  } else if (d.range !== undefined) {
     const next = d.range as RangeKey;
     // Entering custom mode starts from the range currently shown.
     if (next === 'custom' && !settings.custom) {
@@ -600,7 +722,9 @@ new ResizeObserver((entries) => {
   observedWidth = wNow;
   clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => {
-    if (report && A) drawCharts(currentWindow(), A.totals(-1, currentWindow()));
+    if (!report || !A) return;
+    if (view === 'diagnostics') drawDiagChart();
+    else drawCharts(currentWindow(), A.totals(-1, currentWindow()));
   }, 120);
 }).observe(document.body);
 

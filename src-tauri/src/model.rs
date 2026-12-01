@@ -58,6 +58,7 @@ pub struct Prompt {
 #[derive(Default)]
 pub struct HarnessData {
     pub entries: Vec<Entry>,
+    pub evernight_credits: std::collections::HashMap<String, (String, u64)>,
     pub prompts: Vec<Prompt>,
     pub roots: Vec<String>,
     pub files: usize,

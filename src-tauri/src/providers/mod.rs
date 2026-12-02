@@ -44,7 +44,7 @@ pub const KINDS: &[KindInfo] = &[
     KindInfo { key: "codex", name: "Codex", icon: "codex", color: "#10a37f", location: "~/.codex/sessions, ~/.codex/archived_sessions", env: "CODEX_HOME" },
     KindInfo { key: "opencode", name: "OpenCode", icon: "opencode", color: "#8b5cf6", location: "~/.local/share/opencode/opencode.db", env: "OPENCODE_DATA_DIR" },
     KindInfo { key: "dsh", name: "DeepSeek Harness", icon: "deepseek", color: "#4d6bfe", location: "~/.dsh/sessions", env: "DSH_HOME" },
-    KindInfo { key: "evernight", name: "Evernight", icon: "custom", color: "#838cf4", location: "%LOCALAPPDATA%/Evernight/usage-exports", env: "EVERNIGHT_USAGE_DIR" },
+    KindInfo { key: "evernight", name: "Evernight", icon: "custom", color: "#838cf4", location: "%LOCALAPPDATA%/Evernight/evernight.db, usage-exports", env: "EVERNIGHT_HOME" },
     KindInfo { key: "gemini", name: "Gemini CLI", icon: "geminicli", color: "#4285f4", location: "~/.gemini/tmp", env: "GEMINI_DIR" },
     KindInfo { key: "qwen", name: "Qwen Code", icon: "qwen", color: "#615ced", location: "~/.qwen/projects", env: "QWEN_DATA_DIR" },
     KindInfo { key: "copilot", name: "GitHub Copilot CLI", icon: "githubcopilot", color: "#8b949e", location: "~/.copilot/session-state", env: "COPILOT_HOME" },

@@ -23,6 +23,8 @@ export interface ModelInfo {
   price: [number, number, number, number] | null;
   long: [number, number, number] | null;
   stored_cost: boolean;
+  /** Billed in plan credits from a usage export; no USD price applies. */
+  credited: boolean;
 }
 
 /** [day, harness, model, [input, output, cacheRead, cacheWrite, reasoning], cost, responses] */

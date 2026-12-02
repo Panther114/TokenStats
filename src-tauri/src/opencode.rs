@@ -5,6 +5,8 @@
 //! messages in `session_message` (JSON `data`, `type` = assistant/user/...), v1 in `message`;
 //! legacy installs keep `storage/message/<session>/<id>.json`. The database is opened
 //! read-only. Forked sessions copy the parent's rows up to `fork_boundary`; those are skipped.
+//!
+//! The same store format is used by Evernight (`evernight.db`), so the reader is shared.
 use crate::model::{project_name, Entry, HarnessData, Prompt, Usage};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -54,14 +56,25 @@ pub fn db_signature(db: &Path) -> (u64, i64) {
     (size, mtime)
 }
 
-struct Msg {
-    id: String,
-    session: String,
-    ts: i64,
-    model: String,
-    provider: String,
-    usage: Usage,
-    cost: f64,
+/// One assistant response with its token counts.
+pub struct Msg {
+    pub id: String,
+    pub session: String,
+    pub ts: i64,
+    pub model: String,
+    pub provider: String,
+    pub usage: Usage,
+    pub cost: f64,
+}
+
+/// Responses, prompts and session directories read from one OpenCode-format store.
+#[derive(Default)]
+pub struct Collected {
+    pub msgs: Vec<Msg>,
+    /// (message id, epoch ms, session id) for each user prompt.
+    pub prompts: Vec<(String, i64, String)>,
+    /// Session id to project label.
+    pub session_dir: HashMap<String, String>,
 }
 
 fn parse_message(id: &str, session: &str, row_ts: i64, d: &Value) -> Option<Msg> {
@@ -114,145 +127,151 @@ fn columns(c: &Connection, table: &str) -> HashSet<String> {
     out
 }
 
-pub fn scan_dir(dir: &Path, out: &mut HarnessData, seen: &mut HashSet<String>) -> Result<(), String> {
-    let mut msgs: Vec<Msg> = Vec::new();
-    let mut prompts: Vec<(String, i64, String)> = Vec::new();
-    let mut session_dir: HashMap<String, String> = HashMap::new();
+/// Reads an OpenCode-format database (schema v2 `session_message`, or v1 `message`) read-only.
+pub fn read_db(db: &Path, col: &mut Collected) -> Result<(), String> {
+    let Collected { msgs, prompts, session_dir } = col;
+    let uri = format!("file:{}?mode=ro", db.to_string_lossy().replace('\\', "/"));
+    let c = Connection::open_with_flags(&uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| format!("{}: {e}", db.display()))?;
+    let _ = c.busy_timeout(std::time::Duration::from_millis(1500));
 
-    if let Some(db) = db_path(dir) {
-        let uri = format!("file:{}?mode=ro", db.to_string_lossy().replace('\\', "/"));
-        let c = Connection::open_with_flags(&uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-            .map_err(|e| format!("{}: {e}", db.display()))?;
-        let _ = c.busy_timeout(std::time::Duration::from_millis(1500));
-
-        for t in ["session_v2", "session"] {
-            if table_exists(&c, t) && columns(&c, t).contains("directory") {
-                if let Ok(mut st) = c.prepare(&format!("SELECT id, directory FROM {t}")) {
-                    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
-                    if let Ok(rows) = rows {
-                        for (id, d) in rows.flatten() {
-                            if let Some(d) = d {
-                                session_dir.entry(id).or_insert_with(|| project_name(&d));
-                            }
+    for t in ["session_v2", "session"] {
+        if table_exists(&c, t) && columns(&c, t).contains("directory") {
+            if let Ok(mut st) = c.prepare(&format!("SELECT id, directory FROM {t}")) {
+                let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
+                if let Ok(rows) = rows {
+                    for (id, d) in rows.flatten() {
+                        if let Some(d) = d {
+                            session_dir.entry(id).or_insert_with(|| project_name(&d));
                         }
                     }
                 }
             }
         }
-
-        if table_exists(&c, "message") {
-            let mut st = c.prepare("SELECT id, session_id, time_created, data FROM message").map_err(|e| e.to_string())?;
-            let rows = st
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?.unwrap_or(0), r.get::<_, String>(3)?)))
-                .map_err(|e| e.to_string())?;
-            for (id, sid, ts, data) in rows.flatten() {
-                let Ok(d) = serde_json::from_str::<Value>(&data) else { continue };
-                if d.get("role").and_then(Value::as_str) == Some("user") {
-                    let t = d.pointer("/time/created").and_then(Value::as_i64).unwrap_or(ts);
-                    prompts.push((id, t, sid));
-                } else if let Some(m) = parse_message(&id, &sid, ts, &d) {
-                    msgs.push(m);
-                }
-            }
-        }
-
-        if table_exists(&c, "session_message") {
-            // Fork cutoffs: rows of a fork with seq <= cutoff are copied parent history.
-            let mut cutoff: HashMap<String, i64> = HashMap::new();
-            let cols = columns(&c, "session_v2");
-            if cols.contains("fork_session_id") && cols.contains("fork_boundary") {
-                if let Ok(mut st) = c.prepare("SELECT id, fork_session_id, fork_boundary FROM session_v2 WHERE fork_session_id IS NOT NULL AND fork_boundary IS NOT NULL") {
-                    let rows: Vec<(String, String, String)> = st
-                        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                        .map(|r| r.flatten().collect())
-                        .unwrap_or_default();
-                    for (id, parent, boundary) in rows {
-                        let Ok(b) = serde_json::from_str::<Value>(&boundary) else { continue };
-                        let Some(mid) = b.get("messageID").and_then(Value::as_str) else { continue };
-                        let seq: Option<i64> = c
-                            .query_row("SELECT seq FROM session_message WHERE session_id=?1 AND id=?2", [&parent, mid], |r| r.get(0))
-                            .ok();
-                        let Some(seq) = seq else { continue };
-                        let cut = if b.get("type").and_then(Value::as_str) == Some("before") {
-                            c.query_row("SELECT MAX(seq) FROM session_message WHERE session_id=?1 AND seq < ?2", rusqlite::params![parent, seq], |r| r.get::<_, Option<i64>>(0))
-                                .ok()
-                                .flatten()
-                                .unwrap_or(-1)
-                        } else {
-                            seq
-                        };
-                        cutoff.insert(id, cut);
-                    }
-                }
-            }
-            let has_seq = columns(&c, "session_message").contains("seq");
-            let sql = if has_seq {
-                "SELECT id, session_id, type, data, time_created, seq FROM session_message WHERE type IN ('assistant','user')"
-            } else {
-                "SELECT id, session_id, type, data, time_created, 0 FROM session_message WHERE type IN ('assistant','user')"
-            };
-            let mut st = c.prepare(sql).map_err(|e| e.to_string())?;
-            let rows = st
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, Option<i64>>(4)?.unwrap_or(0),
-                        r.get::<_, Option<i64>>(5)?.unwrap_or(0),
-                    ))
-                })
-                .map_err(|e| e.to_string())?;
-            for (id, sid, ty, data, ts, seq) in rows.flatten() {
-                if cutoff.get(&sid).is_some_and(|&cut| seq <= cut) {
-                    continue;
-                }
-                if ty == "user" {
-                    prompts.push((id, ts, sid));
-                    continue;
-                }
-                let Ok(d) = serde_json::from_str::<Value>(&data) else { continue };
-                if let Some(mut m) = parse_message(&id, &sid, ts, &d) {
-                    m.session = sid;
-                    msgs.push(m);
-                }
-            }
-        }
     }
 
-    // Legacy JSON storage.
-    let legacy = dir.join("storage").join("message");
-    if legacy.is_dir() {
-        let mut files = Vec::new();
-        crate::scan::walk(&legacy, &mut |p| {
-            if p.extension().is_some_and(|e| e == "json") {
-                files.push(p.to_path_buf());
-            }
-        });
-        let known: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
-        for f in files {
-            let id = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            if known.contains(&id) {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&f) else { continue };
-            let Ok(d) = serde_json::from_str::<Value>(&text) else { continue };
-            let sid = d.get("sessionID").and_then(Value::as_str).unwrap_or("unknown").to_string();
+    if table_exists(&c, "message") {
+        let mut st = c.prepare("SELECT id, session_id, time_created, data FROM message").map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?.unwrap_or(0), r.get::<_, String>(3)?)))
+            .map_err(|e| e.to_string())?;
+        for (id, sid, ts, data) in rows.flatten() {
+            let Ok(d) = serde_json::from_str::<Value>(&data) else { continue };
             if d.get("role").and_then(Value::as_str) == Some("user") {
-                let t = d.pointer("/time/created").and_then(Value::as_i64).unwrap_or(0);
+                let t = d.pointer("/time/created").and_then(Value::as_i64).unwrap_or(ts);
                 prompts.push((id, t, sid));
-            } else if let Some(m) = parse_message(&id, &sid, 0, &d) {
+            } else if let Some(m) = parse_message(&id, &sid, ts, &d) {
                 msgs.push(m);
             }
         }
     }
 
-    for m in msgs {
-        if !seen.insert(m.id.clone()) {
+    if table_exists(&c, "session_message") {
+        // Fork cutoffs: rows of a fork with seq <= cutoff are copied parent history.
+        let mut cutoff: HashMap<String, i64> = HashMap::new();
+        let cols = columns(&c, "session_v2");
+        if cols.contains("fork_session_id") && cols.contains("fork_boundary") {
+            if let Ok(mut st) = c.prepare("SELECT id, fork_session_id, fork_boundary FROM session_v2 WHERE fork_session_id IS NOT NULL AND fork_boundary IS NOT NULL") {
+                let rows: Vec<(String, String, String)> = st
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .map(|r| r.flatten().collect())
+                    .unwrap_or_default();
+                for (id, parent, boundary) in rows {
+                    let Ok(b) = serde_json::from_str::<Value>(&boundary) else { continue };
+                    let Some(mid) = b.get("messageID").and_then(Value::as_str) else { continue };
+                    let seq: Option<i64> = c
+                        .query_row("SELECT seq FROM session_message WHERE session_id=?1 AND id=?2", [&parent, mid], |r| r.get(0))
+                        .ok();
+                    let Some(seq) = seq else { continue };
+                    let cut = if b.get("type").and_then(Value::as_str) == Some("before") {
+                        c.query_row("SELECT MAX(seq) FROM session_message WHERE session_id=?1 AND seq < ?2", rusqlite::params![parent, seq], |r| r.get::<_, Option<i64>>(0))
+                            .ok()
+                            .flatten()
+                            .unwrap_or(-1)
+                    } else {
+                        seq
+                    };
+                    cutoff.insert(id, cut);
+                }
+            }
+        }
+        let has_seq = columns(&c, "session_message").contains("seq");
+        let sql = if has_seq {
+            "SELECT id, session_id, type, data, time_created, seq FROM session_message WHERE type IN ('assistant','user')"
+        } else {
+            "SELECT id, session_id, type, data, time_created, 0 FROM session_message WHERE type IN ('assistant','user')"
+        };
+        let mut st = c.prepare(sql).map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                    r.get::<_, Option<i64>>(5)?.unwrap_or(0),
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for (id, sid, ty, data, ts, seq) in rows.flatten() {
+            if cutoff.get(&sid).is_some_and(|&cut| seq <= cut) {
+                continue;
+            }
+            if ty == "user" {
+                prompts.push((id, ts, sid));
+                continue;
+            }
+            let Ok(d) = serde_json::from_str::<Value>(&data) else { continue };
+            if let Some(mut m) = parse_message(&id, &sid, ts, &d) {
+                m.session = sid;
+                msgs.push(m);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads the legacy JSON storage (`storage/message/**/*.json`) beside the database, skipping known ids.
+fn read_legacy(dir: &Path, col: &mut Collected) {
+    let legacy = dir.join("storage").join("message");
+    if !legacy.is_dir() {
+        return;
+    }
+    let Collected { msgs, prompts, .. } = col;
+    let mut files = Vec::new();
+    crate::scan::walk(&legacy, &mut |p| {
+        if p.extension().is_some_and(|e| e == "json") {
+            files.push(p.to_path_buf());
+        }
+    });
+    let known: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
+    for f in files {
+        let id = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        if known.contains(&id) {
             continue;
         }
-        let project = session_dir.get(&m.session).cloned().unwrap_or_else(|| "OpenCode".into());
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Ok(d) = serde_json::from_str::<Value>(&text) else { continue };
+        let sid = d.get("sessionID").and_then(Value::as_str).unwrap_or("unknown").to_string();
+        if d.get("role").and_then(Value::as_str) == Some("user") {
+            let t = d.pointer("/time/created").and_then(Value::as_i64).unwrap_or(0);
+            prompts.push((id, t, sid));
+        } else if let Some(m) = parse_message(&id, &sid, 0, &d) {
+            msgs.push(m);
+        }
+    }
+}
+
+/// Adds collected responses that `keep` accepts, and every prompt not seen before, to `out`.
+/// Responses without a session directory are labelled with `fallback_project`.
+pub fn emit(col: Collected, out: &mut HarnessData, seen: &mut HashSet<String>, fallback_project: &str, keep: impl Fn(&Msg) -> bool) {
+    let Collected { msgs, prompts, session_dir } = col;
+    for m in msgs {
+        if !keep(&m) || !seen.insert(m.id.clone()) {
+            continue;
+        }
+        let project = session_dir.get(&m.session).cloned().unwrap_or_else(|| fallback_project.into());
         out.entries.push(Entry {
             ts: m.ts,
             model: m.model,
@@ -268,5 +287,14 @@ pub fn scan_dir(dir: &Path, out: &mut HarnessData, seen: &mut HashSet<String>) -
             out.prompts.push(Prompt { ts, session: sid });
         }
     }
+}
+
+pub fn scan_dir(dir: &Path, out: &mut HarnessData, seen: &mut HashSet<String>) -> Result<(), String> {
+    let mut col = Collected::default();
+    if let Some(db) = db_path(dir) {
+        read_db(&db, &mut col)?;
+    }
+    read_legacy(dir, &mut col);
+    emit(col, out, seen, "OpenCode", |_| true);
     Ok(())
 }

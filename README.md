@@ -25,7 +25,7 @@
 
 ## Features
 
-- **18 harnesses:** Claude Code (including subagents), Codex, OpenCode, Gemini CLI, Qwen Code, GitHub Copilot CLI, DeepSeek Harness, Amp, Goose, Kimi CLI, Grok CLI and more, detected automatically.
+- **19 harnesses:** Claude Code (including subagents), Codex, OpenCode, Evernight, Gemini CLI, Qwen Code, GitHub Copilot CLI, DeepSeek Harness, Amp, Goose, Kimi CLI, Grok CLI and more, detected automatically.
 - **Cost:** API-equivalent spend from public list prices, including cache rates and long-context tiers.
 - **Insight:** contribution heatmaps, daily tokens or cost per harness, cache hit rates, streaks, peak hours and a sortable per-model table.
 - **Diagnostics:** per-provider usage and API-equivalent cost for each weekly reset cycle (set to the hour), averages, spending trend, projection of the running cycle, and a subsidy multiplier from the monthly plan price.
@@ -45,6 +45,11 @@ pnpm tauri build
 
 Provider adapters, data locations and pricing rules are documented in [`src-tauri/src/providers/`](src-tauri/src/providers/). Parsing and deduplication follow [ccusage](https://github.com/ccusage/ccusage); provider logos come from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT).
 
-### Evernight exports
+### Evernight
 
-Export usage from Evernight Settings → Usage. In TokenStats Settings, add an Evernight provider and select the exported JSONL file or its directory. You can also use the default `%LOCALAPPDATA%/Evernight/usage-exports` directory or set `EVERNIGHT_USAGE_DIR`. Overlapping exports are deduplicated. The Evernight credits table reports Normal and Crimson credits without converting them to USD.
+Evernight is read from two sources, both detected automatically:
+
+- **Local sessions:** `evernight.db` in the Evernight data directory (`%LOCALAPPDATA%/Evernight`, or `EVERNIGHT_HOME`). Every response is counted with its model, time and token counts. Responses that were billed by the Evernight plan have no public USD price, so their cost reads $0.
+- **Usage exports:** JSON Lines files exported from Evernight's Usage page. Export from Evernight, then place the file in `%LOCALAPPDATA%/Evernight/usage-exports` or in the folder named by `EVERNIGHT_USAGE_DIR`, or select it as a custom path under TokenStats Settings. Exports carry the credits each request consumed. The Evernight credits table reports Normal and Crimson credits without converting them to USD.
+
+Plan responses inside the period covered by an export are taken from the export, so a response present in both sources is counted once.

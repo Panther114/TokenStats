@@ -75,6 +75,7 @@ export interface ModelRow {
   price: [number, number, number, number] | null;
   long: [number, number, number] | null;
   storedCost: boolean;
+  credited: boolean;
   input: number;
   output: number;
   cacheRead: number;
@@ -277,7 +278,7 @@ export class Analytics {
       if (!r) {
         r = {
           name: info.name, harnesses: [], providers: [], priceKey: info.price_key, price: info.price, long: info.long,
-          storedCost: false, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tokens: 0, cost: 0, responses: 0, cacheHitRate: null,
+          storedCost: false, credited: false, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tokens: 0, cost: 0, responses: 0, cacheHitRate: null,
         };
         rows.set(key, r);
       }
@@ -289,6 +290,7 @@ export class Analytics {
         r.long = info.long;
       }
       r.storedCost ||= info.stored_cost;
+      r.credited ||= info.credited;
       r.input += tok[0];
       r.output += tok[1];
       r.cacheRead += tok[2];

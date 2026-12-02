@@ -35,6 +35,8 @@ pub struct ModelInfo {
     pub long: Option<(f64, f64, u64)>,
     /// True when part of the cost came from the harness's own recorded cost.
     pub stored_cost: bool,
+    /// True when usage is billed in plan credits from a usage export (no USD price applies).
+    pub credited: bool,
 }
 
 /// Per (day, harness, model): [input, output, cache read, cache write, reasoning], cost, responses.
@@ -143,6 +145,7 @@ pub fn build(data: &[(ProviderConfig, HarnessData)], pricing: &Pricing, scan_ms:
                         _ => None,
                     }),
                     stored_cost: false,
+                    credited: credit.is_some(),
                 });
                 (models.len() - 1) as u32
             });

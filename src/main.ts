@@ -1,9 +1,10 @@
 import './styles.css';
+import './diagnostics.css';
 import { appReady, appVersion, getProviders, loadReport, refreshPricing, resetProviders, setProviders } from './api';
 import { cumulativeChart, heatmap, hideTip, hourBars, stackedBars, widthHint, type Series } from './charts';
 import { Analytics, RANGES, isoDay, parseDay, rangeWindow, type CustomRange, type Metric, type ModelRow, type RangeKey, type Totals, type Window } from './compute';
 import { compact, dateShort, duration, esc, hourLabel, hourRange, int, pct, pct2, rate, relativeTime, usd } from './format';
-import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, diagnose, kpisHtml, subsidyHtml, tableHtml, type DiagCfg } from './diagnostics';
+import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, diagnose, heroHtml, statsHtml, subsidyHtml, tableHtml, type DiagCfg } from './diagnostics';
 import { icon } from './icons';
 import type { CatalogEntry, ProviderConfig, Report } from './types';
 
@@ -182,15 +183,17 @@ function diagBody(): string {
   const d = diagnose(A!, diagTarget().index, diagCfg());
   const empty = !d.firstData;
   if (empty) return `<div class="card card-pad notice">No usage has been recorded for this provider.</div>`;
-  return `${kpisHtml(d)}
-    <section class="chart-row diag-row">
-      ${chartCardHtml(settings.diagMetric)}
+  const unpriced = d.cycles.some((c) => c.tokens > 0) && !d.cycles.some((c) => c.cost >= 0.005);
+  const notice = unpriced
+    ? `<div class="card card-pad notice">No public API price applies to this provider's models, so costs read $0. Token counts are still complete.</div>`
+    : '';
+  return `${notice}<section class="diag-top">
+      ${heroHtml(d)}
       ${subsidyHtml(d, diagCfg().price)}
     </section>
-    <section>
-      <div class="section-head"><div><h2>Reset cycles</h2><p class="sub">Each row spans seven days from the configured reset · usage recorded since ${dateShort(d.firstData!)}</p></div></div>
-      ${tableHtml(d, settings.diagMetric)}
-    </section>`;
+    ${statsHtml(d)}
+    ${chartCardHtml(settings.diagMetric)}
+    ${tableHtml(d, settings.diagMetric)}`;
 }
 
 function drawDiagChart(): void {
@@ -374,7 +377,7 @@ function harnessSection(per: Totals[]): string {
 
 function evernightCredits(w: Window): string {
   const credits = report!.evernight_credits ?? [];
-  if (!report!.harnesses.some(h => h.kind === 'evernight')) return '';
+  if (!credits.length) return '';
   const rows = credits.filter(([day]) => day >= w.start && day <= w.end).reverse();
   return `<section>
     <div class="section-head"><div><h2>Evernight credits</h2><p class="sub">${rangeText(w)}</p></div></div>
@@ -409,7 +412,7 @@ function modelsSection(w: Window): string {
     ? rows
         .map((r) => {
           const p = r.price;
-          const ledgerOnly = r.harnesses.every(h => report!.harnesses[h].kind === "evernight");
+          const ledgerOnly = r.credited;
           const sub = r.providers.join(', ');
           const pricedAs = ledgerOnly ? "Evernight ledger" : r.priceKey ? `Priced as ${r.priceKey}` : 'No public API price';
           const rates = ledgerOnly ? '<span class="muted">Evernight credits</span>' : p

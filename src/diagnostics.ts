@@ -49,6 +49,7 @@ export interface Diagnostic {
 }
 
 const WEEK_MS = 7 * 86_400_000;
+const HOUR_MS = 3_600_000;
 const WEEKS_PER_MONTH = 52 / 12;
 const MAX_CYCLES = 104;
 const TREND_WINDOW = 12;
@@ -196,8 +197,14 @@ export function subsidy(d: Diagnostic, price: number | null) {
 
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** Weekday, date and hour, for example "Mon Dec 1, 12 AM". */
 export function stamp(d: Date): string {
   return `${SHORT_DAYS[d.getDay()]} ${dateShort(d)}, ${hourLabel(d.getHours())}`;
+}
+
+/** Inclusive date range of a cycle: its first day through the day of its last hour. */
+function periodLabel(c: Cycle): string {
+  return `${dateShort(c.start)} – ${dateShort(new Date(c.end.getTime() - HOUR_MS))}`;
 }
 
 function signed(v: number, digits = 0): string {
@@ -206,7 +213,7 @@ function signed(v: number, digits = 0): string {
 }
 
 function countdown(ms: number): string {
-  const h = Math.max(0, Math.round(ms / 3_600_000));
+  const h = Math.max(0, Math.round(ms / HOUR_MS));
   const d = Math.floor(h / 24);
   return d ? `${d}d ${h % 24}h` : `${h}h`;
 }
@@ -215,8 +222,31 @@ export function multiple(x: number): string {
   return `${x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)}×`;
 }
 
+/** Pill showing a change against a reference: red when spending rose, green when it fell. */
+function deltaPill(v: number | null): string {
+  if (v === null || !Number.isFinite(v)) return '<span class="delta none">–</span>';
+  const tone = Math.abs(v) < 0.005 ? 'flat' : v > 0 ? 'up' : 'down';
+  const arrow = tone === 'up' ? '↑ ' : tone === 'down' ? '↓ ' : '';
+  return `<span class="delta ${tone}">${arrow}${signed(v)}</span>`;
+}
+
+/** Inline sparkline of the values, scaled to their own range. */
+function sparkline(values: number[], w = 116, h = 36): string {
+  if (values.length < 2) return '';
+  const lo = Math.min(...values);
+  const span = Math.max(...values) - lo || 1;
+  const pts = values.map((v, i): [number, number] => [(i / (values.length - 1)) * (w - 6) + 3, h - 4 - ((v - lo) / span) * (h - 9)]);
+  const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
+  const last = pts[pts.length - 1];
+  const area = `${line}L${last[0].toFixed(1)},${h}L${pts[0][0].toFixed(1)},${h}Z`;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">
+    <path class="spark-area" d="${area}"/><path class="spark-line" d="${line}"/>
+    <circle class="spark-dot" cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.8"/></svg>`;
+}
+
 /* -------------------------------------------------------------------- views */
 
+/** Toolbar: provider, weekly reset and plan price. */
 export function controlsHtml(
   providers: { index: number; label: string }[],
   selected: string,
@@ -225,94 +255,204 @@ export function controlsHtml(
 ): string {
   const days = Array.from({ length: 7 }, (_, i) => (weekStart + i) % 7);
   const hours = Array.from({ length: 24 }, (_, h) => h);
-  return `<div class="card diag-controls" id="diag-controls">
-    <label class="field"><span>Provider</span>
-      <select id="diag-provider">${[{ index: -1, label: 'All providers' }, ...providers]
+  return `<section class="card diag-bar" id="diag-controls" aria-label="Diagnostics settings">
+    <div class="bar-group">
+      <span class="bar-label">Provider</span>
+      <div class="pill-select"><select id="diag-provider" aria-label="Provider">${[{ index: -1, label: 'All providers' }, ...providers]
         .map((p) => `<option value="${p.index}" ${String(p.index) === selected ? 'selected' : ''}>${esc(p.label)}</option>`)
-        .join('')}</select></label>
-    <div class="field"><span>Weekly reset</span>
-      <div class="field-row">
-        <select id="diag-weekday" aria-label="Reset weekday">${days.map((d) => `<option value="${d}" ${d === cfg.weekday ? 'selected' : ''}>${WEEKDAYS[d]}</option>`).join('')}</select>
-        <span class="muted">at</span>
-        <select id="diag-hour" aria-label="Reset hour">${hours.map((h) => `<option value="${h}" ${h === cfg.hour ? 'selected' : ''}>${hourLabel(h)}</option>`).join('')}</select>
-      </div></div>
-    <label class="field"><span>Plan price</span>
-      <div class="field-row price"><span class="adorn">$</span><input id="diag-price" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 200" value="${cfg.price ?? ''}" aria-label="Plan price in US dollars per month"><span class="muted">per month</span></div></label>
-    <p class="field-note">Cycles are seven days long and start at the selected local weekday and hour. Usage is attributed by the hour of each response.</p>
-  </div>`;
+        .join('')}</select></div>
+    </div>
+    <div class="bar-group">
+      <span class="bar-label">Weekly reset</span>
+      <div class="bar-inline">
+        <div class="pill-select"><select id="diag-weekday" aria-label="Reset weekday">${days
+          .map((d) => `<option value="${d}" ${d === cfg.weekday ? 'selected' : ''}>${WEEKDAYS[d]}</option>`)
+          .join('')}</select></div>
+        <span class="bar-at">at</span>
+        <div class="pill-select"><select id="diag-hour" aria-label="Reset hour">${hours
+          .map((h) => `<option value="${h}" ${h === cfg.hour ? 'selected' : ''}>${hourLabel(h)}</option>`)
+          .join('')}</select></div>
+      </div>
+    </div>
+    <div class="bar-group">
+      <span class="bar-label">Plan price</span>
+      <label class="pill-input"><span class="adorn">$</span><input id="diag-price" type="number" min="0" step="any" inputmode="decimal" placeholder="200" value="${cfg.price ?? ''}" aria-label="Plan price in US dollars per month"><span class="unit">per month</span></label>
+    </div>
+    <p class="bar-note">Cycles last seven days from the selected local time. Each response counts toward the hour it was produced.</p>
+  </section>`;
 }
 
-function kpi(label: string, value: string, sub: string, cls = ''): string {
-  return `<div class="kpi"><div class="label">${label}</div><div class="value ${cls} num">${value}</div><div class="sub">${sub}</div></div>`;
-}
-
-export function kpisHtml(d: Diagnostic): string {
+/** Current reset cycle: spend so far, projection, average and the time left. */
+export function heroHtml(d: Diagnostic): string {
   const c = d.current;
+  const spent = c.cost;
+  const projected = d.projected;
+  const avg = d.complete.length ? d.avgCost : null;
+  const vsAvg = projected !== null && avg !== null && avg > 0 ? projected / avg - 1 : null;
+  const scale = Math.max(spent, projected ?? 0, avg ?? 0) * 1.12 || 1;
+  const at = (v: number) => `${Math.min(100, (v / scale) * 100).toFixed(2)}%`;
+  const projWidth = projected !== null && projected > spent ? ((projected - spent) / scale) * 100 : 0;
+  const elapsed = Math.round(d.elapsed * 100);
   const left = d.nextReset.getTime() - Date.now();
-  const arrow = d.trend === 'rising' ? '↗' : d.trend === 'falling' ? '↘' : d.trend === 'steady' ? '→' : '–';
-  const trendValue = d.slopePct === null ? '–' : `${arrow} ${signed(d.slopePct, 1)}<small> / week</small>`;
+  const projectedNote = vsAvg === null ? 'Available after 10% of the cycle' : `${signed(vsAvg)} against the average week`;
+  return `<section class="card diag-hero" aria-label="Current reset cycle">
+    <div class="hero-main">
+      <div class="eyebrow">Current cycle · ${periodLabel(c)}</div>
+      <div class="hero-value num">${usd(spent)}</div>
+      <div class="meter" role="img" aria-label="Spent ${usd(spent)}${projected === null ? '' : `, projected ${usd(projected)}`}${avg === null ? '' : `, average week ${usd(avg)}`}">
+        <div class="meter-track">
+          <span class="meter-fill" style="width:${at(spent)}"></span>
+          ${projWidth > 0 ? `<span class="meter-proj" style="left:${at(spent)};width:${projWidth.toFixed(2)}%"></span>` : ''}
+          ${avg === null ? '' : `<span class="meter-avg" style="left:${at(avg)}"></span>`}
+        </div>
+        <div class="meter-legend">
+          <span><i class="sw fill"></i>Spent</span>
+          ${projected === null ? '' : `<span><i class="sw proj"></i>Projected ${usd(projected)}</span>`}
+          ${avg === null ? '' : `<span><i class="sw avg"></i>Average week ${usd(avg)}</span>`}
+        </div>
+      </div>
+      <div class="time-track" aria-hidden="true"><span style="width:${elapsed}%"></span></div>
+      <div class="time-meta"><span>${elapsed}% of the cycle elapsed</span><span>Resets ${stamp(d.nextReset)}</span></div>
+    </div>
+    <aside class="hero-side">
+      <div class="stat-block">
+        <div class="eyebrow">Projected end</div>
+        <div class="stat-value num">${projected === null ? '–' : usd(projected)}</div>
+        <div class="stat-note">${projectedNote}</div>
+      </div>
+      <div class="stat-block">
+        <div class="eyebrow">Next reset</div>
+        <div class="stat-value num">${countdown(left)}</div>
+        <div class="stat-note">${stamp(d.nextReset)}</div>
+      </div>
+    </aside>
+  </section>`;
+}
+
+function tile(label: string, value: string, sub: string, opts: { tone?: string; visual?: string; foot?: string } = {}): string {
+  return `<article class="card diag-tile">
+    <div class="eyebrow">${label}</div>
+    <div class="tile-body">
+      <div class="tile-main">
+        <div class="tile-value num ${opts.tone ?? ''}">${value}</div>
+        <div class="tile-sub">${sub}</div>
+      </div>
+      ${opts.visual ?? ''}
+    </div>
+    ${opts.foot ? `<div class="tile-foot">${opts.foot}</div>` : ''}
+  </article>`;
+}
+
+/** Four summary tiles: average, recent average, trend (with sparkline) and peak week. */
+export function statsHtml(d: Diagnostic): string {
+  const n = d.complete.length;
+  const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
+  const arrow = d.trend === 'rising' ? '↗' : d.trend === 'falling' ? '↘' : '→';
   const trendLabel = { rising: 'Rising', falling: 'Falling', steady: 'Steady', unknown: 'Needs 3 complete weeks' }[d.trend];
-  const shift = d.shift === null ? trendLabel : `${trendLabel} · last 4 vs prior ${Math.min(4, d.complete.length - 4)}: ${signed(d.shift)}`;
-  const vsAvg = d.projected !== null && d.avgCost > 0 ? ` · ${signed(d.projected / d.avgCost - 1)} vs average` : '';
-  return `<div class="card kpis diag-kpis">
-    ${kpi('Current cycle', usd(c.cost), `${Math.round(d.elapsed * 100)}% elapsed · resets in ${countdown(left)}`)}
-    ${kpi('Projected this cycle', d.projected === null ? '–' : usd(d.projected), d.projected === null ? 'Available after 10% of the cycle' : `At the current pace${vsAvg}`)}
-    ${kpi('Average per week', d.complete.length ? usd(d.avgCost) : '–', d.complete.length ? `${d.complete.length} complete ${d.complete.length === 1 ? 'week' : 'weeks'} · median ${usd(d.medianCost)}` : 'No complete cycle yet')}
-    ${kpi('Last 4 weeks average', d.recent.length ? usd(d.recentCost) : '–', d.recent.length ? `${d.recent.length} ${d.recent.length === 1 ? 'week' : 'weeks'} · ${compact(d.recentTokens)} tokens per week` : 'No complete cycle yet')}
-    ${kpi('Spending trend', trendValue, shift, d.trend)}
-    ${kpi('Peak week', d.peak ? usd(d.peak.cost) : '–', d.peak ? `${dateShort(d.peak.start)} – ${dateShort(new Date(d.peak.end.getTime() - 3_600_000))}` : 'No complete cycle yet')}
+  const tone = d.trend === 'rising' ? 'bad' : d.trend === 'falling' ? 'good' : '';
+  const trendValue = d.slopePct === null ? '–' : `${arrow} ${signed(d.slopePct, 1)}`;
+  const recent = d.recent.length;
+  return `<div class="diag-stats">
+    ${tile('Average per week', n ? usd(d.avgCost) : '–', n ? `${plural(n, 'complete week')} · median ${usd(d.medianCost)}` : 'Available after one complete week', {
+      foot: n ? `Total ${usd(sum(d.complete.map((c) => c.cost)))} over ${plural(n, 'week')}` : '',
+    })}
+    ${tile('Last 4 weeks', recent ? usd(d.recentCost) : '–', recent ? `${plural(recent, 'week')} · ${compact(d.recentTokens)} tokens a week` : 'No complete week yet', {
+      foot: d.shift === null ? '' : `${deltaPill(d.shift)} <span class="foot-note">against the four weeks before</span>`,
+    })}
+    ${tile('Spending trend', trendValue, `per week · ${trendLabel.toLowerCase()}`, {
+      tone,
+      visual: sparkline(d.complete.slice(-12).map((c) => c.cost)),
+      foot: d.complete.length >= 2 ? `Last ${Math.min(12, d.complete.length)} complete weeks` : '',
+    })}
+    ${tile('Peak week', d.peak ? usd(d.peak.cost) : '–', d.peak ? periodLabel(d.peak) : 'No complete week yet', {
+      foot: d.peak && d.avgCost > 0 ? `${multiple(d.peak.cost / d.avgCost)} the average week` : '',
+    })}
   </div>`;
 }
 
+/** Plan subsidy: how much API-equivalent value the recent weeks return for the plan price. */
 export function subsidyHtml(d: Diagnostic, price: number | null): string {
   const s = subsidy(d, price);
-  const body = s.weeks === 0
-    ? `<p class="muted pad">A multiplier needs at least one complete reset week of usage.</p>`
-    : price === null || price <= 0
-      ? `<p class="muted pad">Enter the monthly plan price to estimate how much API value the plan returns.</p>
-         <dl class="facts"><div><dt>Average weekly value (last ${s.weeks})</dt><dd class="num">${usd(s.weekly)}</dd></div>
-         <div><dt>Monthly equivalent</dt><dd class="num">${usd(s.monthly)}</dd></div></dl>`
-      : `<div class="mult"><div class="mult-value num">${multiple(s.multiplier!)}</div>
-           <div class="mult-sub">API value returned per $1 paid</div></div>
-         <div class="compare" role="img" aria-label="Plan price compared with API-equivalent value">
-           <div class="cmp-row"><span>Plan price</span><span class="cmp-bar"><i style="width:${Math.max(1.5, 100 / Math.max(1, s.multiplier!))}%"></i></span><b class="num">${usd(price)}</b></div>
-           <div class="cmp-row"><span>API value</span><span class="cmp-bar"><i class="value" style="width:100%"></i></span><b class="num">${usd(s.monthly)}</b></div>
-         </div>
-         <dl class="facts">
-           <div><dt>Average weekly value (last ${s.weeks} ${s.weeks === 1 ? 'week' : 'weeks'})</dt><dd class="num">${usd(s.weekly)}</dd></div>
-           <div><dt>Monthly equivalent (× 52 ÷ 12)</dt><dd class="num">${usd(s.monthly)}</dd></div>
-           <div><dt>${s.saved! >= 0 ? 'Subsidy' : 'Overpayment'} per month</dt><dd class="num ${s.saved! >= 0 ? 'good' : 'bad'}">${usd(Math.abs(s.saved!))}</dd></div>
-           <div><dt>Multiplier over all ${d.complete.length} complete ${d.complete.length === 1 ? 'week' : 'weeks'}</dt><dd class="num">${s.allTimeMultiplier === null ? '–' : multiple(s.allTimeMultiplier)}</dd></div>
-         </dl>${s.weeks < 4 ? `<p class="field-note pad">Only ${s.weeks} complete ${s.weeks === 1 ? 'week is' : 'weeks are'} available, so the estimate is less reliable.</p>` : ''}`;
-  return `<div class="card card-pad subsidy" id="diag-subsidy">
-    <div class="card-title"><h3>Subsidy estimate</h3><span class="hint">Average of the last 4 complete weeks</span></div>${body}</div>`;
+  const head = `<header class="diag-card-head">
+      <div><div class="eyebrow">Plan subsidy</div><h3>API value per month</h3></div>
+      <span class="hint">Last ${s.weeks || 4} complete ${s.weeks === 1 ? 'week' : 'weeks'}</span>
+    </header>`;
+  let body: string;
+  if (s.weeks === 0) {
+    body = `<div class="sub-empty"><p>A multiplier needs at least one complete reset week of usage.</p></div>`;
+  } else if (price === null || price <= 0) {
+    body = `<div class="sub-empty">
+        <span class="sub-pill">Plan price not set</span>
+        <p>Enter the monthly plan price above to compare it with the API-equivalent value of your usage.</p>
+      </div>
+      <dl class="facts">
+        <div><dt>Average weekly value</dt><dd class="num">${usd(s.weekly)}</dd></div>
+        <div><dt>Monthly equivalent (× 52 ÷ 12)</dt><dd class="num">${usd(s.monthly)}</dd></div>
+      </dl>`;
+  } else {
+    const planPct = Math.min(100, Math.max(2, (price / Math.max(s.monthly, 1e-9)) * 100));
+    const saved = s.saved!;
+    body = `<div class="sub-hero">
+        <div class="sub-mult num">${multiple(s.multiplier!)}</div>
+        <div class="sub-cap">API value returned per $1 paid</div>
+      </div>
+      <div class="sub-bars" role="img" aria-label="Plan price ${usd(price)} compared with API value ${usd(s.monthly)} per month">
+        <div class="sub-row"><span>Plan price</span><div class="sub-track"><i style="width:${planPct.toFixed(1)}%"></i></div><b class="num">${usd(price)}</b></div>
+        <div class="sub-row"><span>API value</span><div class="sub-track"><i class="value" style="width:100%"></i></div><b class="num">${usd(s.monthly)}</b></div>
+      </div>
+      <dl class="facts">
+        <div><dt>Average weekly value</dt><dd class="num">${usd(s.weekly)}</dd></div>
+        <div><dt>${saved >= 0 ? 'Subsidy' : 'Overpayment'} per month</dt><dd class="num ${saved >= 0 ? 'good' : 'bad'}">${saved >= 0 ? '+' : '−'}${usd(Math.abs(saved))}</dd></div>
+        <div><dt>Multiplier over all ${d.complete.length} complete ${d.complete.length === 1 ? 'week' : 'weeks'}</dt><dd class="num">${s.allTimeMultiplier === null ? '–' : multiple(s.allTimeMultiplier)}</dd></div>
+      </dl>${s.weeks < 4 ? `<p class="diag-note">Only ${s.weeks} complete ${s.weeks === 1 ? 'week is' : 'weeks are'} available, so the estimate is less reliable.</p>` : ''}`;
+  }
+  return `<section class="card diag-sub" id="diag-subsidy">${head}${body}</section>`;
 }
 
+/** Every reset cycle with status, usage, cost and the change against average and previous week. */
 export function tableHtml(d: Diagnostic, metric: 'cost' | 'tokens'): string {
   const rows = d.cycles.slice(0, 26);
   const max = Math.max(1e-9, ...rows.map((c) => c[metric]));
-  const byCycle = new Map(d.complete.map((c, i) => [c, d.complete[i - 1]]));
-  const chip = (k: CycleKind) =>
-    k === 'current' ? '<span class="chip st cur">In progress</span>' : k === 'partial' ? '<span class="chip st" title="Usage records begin inside this cycle">Partial</span>' : '<span class="chip st ok">Complete</span>';
+  const previousOf = new Map(d.complete.map((c, i) => [c, d.complete[i - 1]]));
+  const status = (k: CycleKind) =>
+    k === 'current'
+      ? '<span class="status cur">In progress</span>'
+      : k === 'partial'
+        ? '<span class="status partial" title="Usage records begin inside this cycle">Partial</span>'
+        : '<span class="status ok">Complete</span>';
   const body = rows
     .map((c) => {
-      const prev = byCycle.get(c);
-      const delta = prev && prev.cost > 0 && c.kind === 'complete' ? signed(c.cost / prev.cost - 1) : '–';
-      const vs = d.avgCost > 0 && c.kind === 'complete' ? signed(c.cost / d.avgCost - 1) : '–';
+      const prev = previousOf.get(c);
+      const vsAvg = d.avgCost > 0 && c.kind === 'complete' ? c.cost / d.avgCost - 1 : null;
+      const vsPrev = prev && prev.cost > 0 && c.kind === 'complete' ? c.cost / prev.cost - 1 : null;
+      const share = (c[metric] / max) * 100;
       return `<tr class="${c.kind}">
-        <td class="left"><b>${stamp(c.start)}</b> <span class="muted">→ ${stamp(c.end)}</span></td>
-        <td class="left">${chip(c.kind)}</td>
-        <td>${compact(c.tokens)}</td><td>${int(c.responses)}</td>
-        <td><div class="share"><span class="num"><b>${usd(c.cost)}</b></span><span class="bar"><span style="width:${((c[metric] / max) * 100).toFixed(1)}%"></span></span></div></td>
-        <td class="${vs.startsWith('+') ? 'up' : vs.startsWith('−') ? 'down' : ''}">${vs}</td>
-        <td class="${delta.startsWith('+') ? 'up' : delta.startsWith('−') ? 'down' : ''}">${delta}</td>
+        <td class="left"><div class="cycle-period">${periodLabel(c)}</div></td>
+        <td class="left">${status(c.kind)}</td>
+        <td class="num" title="${int(c.tokens)} tokens">${compact(c.tokens)}</td>
+        <td class="num">${int(c.responses)}</td>
+        <td><div class="cost-cell num"><span class="cost-value">${usd(c.cost)}</span><span class="cost-bar" aria-hidden="true"><i style="width:${share.toFixed(1)}%"></i></span></div></td>
+        <td>${c.kind === 'complete' ? deltaPill(vsAvg) : '<span class="delta none">–</span>'}</td>
+        <td>${c.kind === 'complete' ? deltaPill(vsPrev) : '<span class="delta none">–</span>'}</td>
       </tr>`;
     })
     .join('');
-  return `<div class="card"><div class="table-scroll"><table class="models diag-table">
-    <thead><tr><th class="left">Reset cycle</th><th class="left">Status</th><th>Tokens</th><th>Responses</th><th>API-equivalent cost</th><th title="Difference to the average of complete cycles">vs average</th><th title="Difference to the previous complete cycle">vs previous</th></tr></thead>
-    <tbody>${body}</tbody></table></div>
-    <div class="table-foot">Complete cycles are used for every average and for the trend. The in-progress cycle and a first cycle that begins before the usage records are excluded.</div></div>`;
+  return `<section class="card diag-table-card">
+    <header class="diag-card-head">
+      <div><div class="eyebrow">Reset history</div><h3>Weekly cycles</h3></div>
+      <span class="hint">Most recent ${rows.length} cycles</span>
+    </header>
+    <div class="table-scroll"><table class="models diag-table">
+      <thead><tr>
+        <th class="left">Cycle</th><th class="left">Status</th><th>Tokens</th><th>Responses</th>
+        <th class="cost-head">API-equivalent cost</th>
+        <th title="Change against the average of complete cycles">vs average</th>
+        <th title="Change against the previous complete cycle">vs previous</th>
+      </tr></thead>
+      <tbody>${body}</tbody>
+    </table></div>
+    <footer class="diag-note">Averages and the trend use complete cycles only. The running cycle and a first cycle that begins before the usage records are excluded.</footer>
+  </section>`;
 }
 
 /* -------------------------------------------------------------------- chart */
@@ -338,30 +478,46 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
   const fmt = metric === 'cost' ? (v: number) => usd(v) : (v: number) => compact(v);
   const cycles = d.cycles.slice(0, 20).reverse();
   const n = cycles.length;
-  const width = Math.max(320, host.clientWidth || 640);
-  const height = 220;
-  const m = { l: 56, r: 16, t: 12, b: 26 };
+  const width = Math.max(340, host.clientWidth || 880);
+  const height = width < 620 ? 230 : 300;
+  const m = { l: 62, r: 26, t: 30, b: 32 };
   const projected = metric === 'cost' ? d.projected : d.elapsed >= 0.1 ? d.current.tokens / d.elapsed : null;
   const values = cycles.map((c) => c[metric]);
   const avg = mean(d.complete.map((c) => c[metric]));
-  const max = niceMax(Math.max(...values, projected ?? 0, avg) * 1.04);
+  const max = niceMax(Math.max(...values, projected ?? 0, avg) * 1.06);
   const plotW = width - m.l - m.r;
+  const plotH = height - m.t - m.b;
   const bw = plotW / n;
-  const barW = Math.max(6, Math.min(44, bw - 6));
-  const y = (v: number) => m.t + (1 - v / max) * (height - m.t - m.b);
-  const svg = node('svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart', role: 'img', 'aria-label': 'Usage per weekly reset cycle' });
+  const barW = Math.max(8, Math.min(46, bw * 0.58));
+  const y = (v: number) => m.t + (1 - v / max) * plotH;
+  const svg = node('svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart diag-chart', role: 'img', 'aria-label': `Usage per weekly reset cycle, ${fmt(avg)} average` });
+
+  const defs = node('defs', {});
+  const grad = (id: string, cls: string) => {
+    const g = node('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+    g.appendChild(node('stop', { offset: '0%', class: `${cls}-top` }));
+    g.appendChild(node('stop', { offset: '100%', class: `${cls}-bottom` }));
+    return g;
+  };
+  defs.appendChild(grad('diag-grad-complete', 'stop-complete'));
+  defs.appendChild(grad('diag-grad-current', 'stop-current'));
+  const hatch = node('pattern', { id: 'diag-hatch', width: 7, height: 7, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  hatch.appendChild(node('rect', { width: 7, height: 7, class: 'hatch-bg' }));
+  hatch.appendChild(node('line', { x1: 0, y1: 0, x2: 0, y2: 7, class: 'hatch-ink' }));
+  defs.appendChild(hatch);
+  svg.appendChild(defs);
 
   for (let i = 0; i <= 4; i++) {
     const v = (max * i) / 4;
     svg.appendChild(node('line', { x1: m.l, x2: width - m.r, y1: y(v), y2: y(v), class: i === 0 ? 'axis' : 'grid' }));
-    const t = node('text', { x: m.l - 8, y: y(v) + 4, class: 'tick', 'text-anchor': 'end' });
+    const t = node('text', { x: m.l - 10, y: y(v) + 4, class: 'tick', 'text-anchor': 'end' });
     t.textContent = fmt(v);
     svg.appendChild(t);
   }
-  const labelEvery = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / 64))));
+  const labelEvery = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / 78))));
   cycles.forEach((c, i) => {
     if ((n - 1 - i) % labelEvery) return;
-    const t = node('text', { x: m.l + (i + 0.5) * bw, y: height - 7, class: 'tick', 'text-anchor': 'middle' });
+    const t = node('text', { x: m.l + (i + 0.5) * bw, y: height - 9, class: 'tick', 'text-anchor': 'middle' });
     t.textContent = dateShort(c.start);
     svg.appendChild(t);
   });
@@ -370,16 +526,17 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
     const x = m.l + (i + 0.5) * bw - barW / 2;
     const v = c[metric];
     const top = y(v);
-    const h = Math.max(v > 0 ? 1 : 0, y(0) - top);
-    const r = Math.min(4, barW / 2, h);
+    const h = Math.max(v > 0 ? 2 : 0, y(0) - top);
+    const r = Math.min(7, barW / 2, h);
     if (c.kind === 'current' && projected !== null && projected > v) {
       const py = y(projected);
-      svg.appendChild(node('rect', { x, y: py, width: barW, height: top - py, rx: 4, class: 'bar-proj' }));
+      svg.appendChild(node('rect', { x, y: py, width: barW, height: Math.max(0, top - py), rx: Math.min(7, barW / 2), class: 'bar-proj' }));
     }
     if (h > 0) {
       svg.appendChild(node('path', {
         d: `M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${y(0)} Z`,
         class: `bar-${c.kind}`,
+        style: `animation-delay:${(i * 18).toFixed(0)}ms`,
       }));
     }
   });
@@ -393,13 +550,16 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
   }
   if (d.complete.length) {
     svg.appendChild(node('line', { x1: m.l, x2: width - m.r, y1: y(avg), y2: y(avg), class: 'avg-line' }));
-    const t = node('text', { x: width - m.r - 2, y: y(avg) - 5, class: 'tick avg-label', 'text-anchor': 'end' });
-    t.textContent = `Average ${fmt(avg)}`;
+    const label = `Average ${fmt(avg)}`;
+    const tw = label.length * 6.4 + 14;
+    svg.appendChild(node('rect', { x: width - m.r - tw, y: y(avg) - 22, width: tw, height: 17, rx: 8.5, class: 'avg-pill' }));
+    const t = node('text', { x: width - m.r - tw / 2, y: y(avg) - 10, class: 'tick avg-label', 'text-anchor': 'middle' });
+    t.textContent = label;
     svg.appendChild(t);
   }
 
   cycles.forEach((c, i) => {
-    const hit = node('rect', { x: m.l + i * bw, y: m.t, width: bw, height: height - m.t - m.b, fill: 'transparent', class: 'bar-hit' });
+    const hit = node('rect', { x: m.l + i * bw, y: m.t, width: bw, height: plotH, class: 'bar-hit' });
     hit.addEventListener('mousemove', (ev) => {
       const status = c.kind === 'current' ? 'In progress' : c.kind === 'partial' ? 'Partial: records begin inside this cycle' : 'Complete';
       const rows = [
@@ -417,15 +577,19 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
   host.appendChild(svg);
 }
 
+/** Chart panel: metric switch, plot area and legend. */
 export function chartCardHtml(metric: 'cost' | 'tokens'): string {
-  return `<div class="card card-pad" id="diag-chart-card">
-    <div class="card-title chart-controls"><div><h3>Usage per reset cycle</h3><div class="hint">Most recent 20 cycles</div></div>
+  return `<section class="card diag-chart-card" id="diag-chart-card">
+    <header class="diag-card-head">
+      <div><div class="eyebrow">Reset cycles</div><h3>Usage per cycle</h3></div>
       <div class="segmented small" role="group" aria-label="Chart metric">${(['cost', 'tokens'] as const)
         .map((m) => `<button data-diag-metric="${m}" aria-pressed="${metric === m}">${m === 'cost' ? 'Cost' : 'Tokens'}</button>`)
-        .join('')}</div></div>
-    <div class="chart-host" id="diag-chart"></div>
-    <div class="legend diag-legend">
+        .join('')}</div>
+    </header>
+    <div class="chart-host diag-chart-host" id="diag-chart"></div>
+    <footer class="diag-legend">
       <span><i class="lg complete"></i>Complete</span><span><i class="lg current"></i>In progress</span><span><i class="lg partial"></i>Partial</span>
       <span><i class="lg proj"></i>Projection</span><span><i class="lg avg"></i>Average</span><span><i class="lg trend"></i>Trend</span>
-    </div></div>`;
+    </footer>
+  </section>`;
 }

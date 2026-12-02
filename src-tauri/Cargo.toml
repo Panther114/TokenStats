@@ -1,6 +1,6 @@
 [package]
 name = "tokenstats"
-version = "1.4.0"
+version = "1.4.1"
 description = "Unified token usage dashboard for Claude Code, Codex, OpenCode and DeepSeek Harness"
 authors = ["TokenStats"]
 edition = "2021"

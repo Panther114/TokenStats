@@ -4,7 +4,7 @@ import { appReady, appVersion, getProviders, loadReport, refreshPricing, resetPr
 import { cumulativeChart, heatmap, hideTip, hourBars, stackedBars, widthHint, type Series } from './charts';
 import { Analytics, RANGES, isoDay, parseDay, rangeWindow, type CustomRange, type Metric, type ModelRow, type RangeKey, type Totals, type Window } from './compute';
 import { compact, dateShort, duration, esc, hourLabel, hourRange, int, pct, pct2, rate, relativeTime, usd } from './format';
-import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, diagnose, heroHtml, statsHtml, subsidyHtml, tableHtml, type DiagCfg } from './diagnostics';
+import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, cycleHtml, diagnose, kpiHtml, subsidyHtml, tableHtml, type DiagCfg } from './diagnostics';
 import { icon } from './icons';
 import type { CatalogEntry, ProviderConfig, Report } from './types';
 
@@ -173,7 +173,7 @@ function diagnosticsPage(): string {
   const label = t.index < 0 ? 'All providers' : report!.harnesses[t.index].label;
   const providersList = report!.harnesses.map((h, index) => ({ index, label: h.label })).filter((p) => report!.harnesses[p.index].found);
   return `<section>
-    <div class="section-head"><div><h2>Diagnostics</h2><p class="sub">Weekly reset-cycle spending, trend and plan subsidy · ${esc(label)}</p></div></div>
+    <div class="section-head"><div><h2>Diagnostics</h2><p class="sub">Weekly reset cycles · ${esc(label)}</p></div></div>
     ${controlsHtml(providersList, String(t.index), cfg, settings.weekStart)}
   </section>
   <div id="diag-body">${diagBody()}</div>`;
@@ -187,12 +187,11 @@ function diagBody(): string {
   const notice = unpriced
     ? `<div class="card card-pad notice">No public API price applies to this provider's models, so costs read $0. Token counts are still complete.</div>`
     : '';
-  return `${notice}<section class="diag-top">
-      ${heroHtml(d)}
-      ${subsidyHtml(d, diagCfg().price)}
+  return `${notice}${kpiHtml(d, diagCfg().price)}
+    <section class="diag-grid">
+      ${chartCardHtml(settings.diagMetric)}
+      <div class="diag-side">${cycleHtml(d)}${subsidyHtml(d, diagCfg().price)}</div>
     </section>
-    ${statsHtml(d)}
-    ${chartCardHtml(settings.diagMetric)}
     ${tableHtml(d, settings.diagMetric)}`;
 }
 
@@ -229,8 +228,9 @@ function bindDiagnostics(): void {
   on('diag-price', 'input', (el) => {
     const v = parseFloat(el.value);
     setDiagCfg({ price: Number.isFinite(v) && v >= 0 ? v : null });
-    const card = document.getElementById('diag-subsidy');
-    if (card) swap('diag-subsidy', subsidyHtml(diagnose(A!, diagTarget().index, diagCfg()), diagCfg().price));
+    const d = diagnose(A!, diagTarget().index, diagCfg());
+    if (document.getElementById('diag-subsidy')) swap('diag-subsidy', subsidyHtml(d, diagCfg().price));
+    if (document.getElementById('diag-kpis')) swap('diag-kpis', kpiHtml(d, diagCfg().price));
   });
 }
 

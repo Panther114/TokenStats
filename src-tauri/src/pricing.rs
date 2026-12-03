@@ -69,6 +69,13 @@ const FAMILY_ALIASES: &[(&str, &str)] = &[
     ("gpt-reserve", "gpt-5.6-luna"),
 ];
 
+/// Public list prices (USD per million: input, output, cache read) for models the LiteLLM and
+/// models.dev snapshots do not carry yet. Used only when neither source has the model.
+const SUPPLEMENTAL: &[(&str, f64, f64, f64)] = &[
+    // Tencent Hy4 Flash, TokenHub list price.
+    ("hy4-flash", 0.07, 0.281, 0.003),
+];
+
 /// Providers whose models run locally and have no API price.
 const LOCAL_PROVIDERS: &[&str] = &["localllm", "ollama", "lmstudio", "llama.cpp", "local"];
 
@@ -80,6 +87,19 @@ impl Pricing {
             if let Some(p) = row_to_price(r) {
                 fallback.insert(k.clone(), p);
             }
+        }
+        for (k, input, output, cache_read) in SUPPLEMENTAL {
+            fallback.entry((*k).to_string()).or_insert(Price {
+                input: *input,
+                output: *output,
+                cache_write: *input,
+                cache_read: *cache_read,
+                input_above: None,
+                output_above: None,
+                cache_write_above: None,
+                cache_read_above: None,
+                threshold: None,
+            });
         }
         let mut primary: HashMap<String, Price> = HashMap::new();
         for (k, r) in &snap.litellm {
@@ -307,6 +327,8 @@ mod tests {
         assert_eq!(f("deepseek-flash", Some("deepseek-account")).as_deref(), Some("deepseek/deepseek-flash"));
         assert!(f("minicpm5-2b", Some("localllm")).is_none());
         assert!(f("mimo-v2.5-free", Some("opencode")).is_some());
+        assert!(f("hy4-flash-free", Some("opencode")).is_some());
+        assert!(f("go/hy4-flash", Some("evernight")).is_some());
     }
 
     #[test]

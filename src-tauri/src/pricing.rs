@@ -31,10 +31,17 @@ type Row = [Option<f64>; 9];
 
 #[derive(Deserialize)]
 struct Snapshot {
+    /// Compactor format version (`SNAPSHOT_VERSION` in src/pricing-compact.js); absent in v1.
+    #[serde(default = "one")]
+    v: u32,
     updated: String,
     litellm: HashMap<String, Row>,
     #[serde(default)]
     modelsdev: HashMap<String, Row>,
+}
+
+fn one() -> u32 {
+    1
 }
 
 fn row_to_price(r: &Row) -> Option<Price> {
@@ -54,20 +61,24 @@ fn row_to_price(r: &Row) -> Option<Price> {
 }
 
 pub struct Pricing {
+    pub version: u32,
     pub updated: String,
     primary: HashMap<String, Price>,
     fallback: HashMap<String, Price>,
+    families: HashMap<String, String>,
     memo: Mutex<HashMap<(String, String), Option<(String, Price)>>>,
 }
 
-/// Bare family names some harness lines carry instead of a model id.
+/// Bare family names some harness lines carry instead of a model id. Claude families
+/// ("sonnet", "opus", "haiku", "fable") resolve to the newest version in the price table, so a
+/// new release needs no code change; the entries here cover the remaining names.
 const FAMILY_ALIASES: &[(&str, &str)] = &[
-    ("sonnet", "claude-sonnet-5-5"),
-    ("opus", "claude-opus-5-5"),
-    ("haiku", "claude-haiku-5-5"),
     ("gpt-5.6", "gpt-5.6-sol"),
     ("gpt-reserve", "gpt-5.6-luna"),
 ];
+
+/// Claude family names resolved to the newest `claude-<family>-<major>[-<minor>]` key.
+const CLAUDE_FAMILIES: &[&str] = &["sonnet", "opus", "haiku", "fable"];
 
 /// Public list prices (USD per million: input, output, cache read) for models the LiteLLM and
 /// models.dev snapshots do not carry yet. Used only when neither source has the model.
@@ -104,6 +115,13 @@ impl Pricing {
         let mut primary: HashMap<String, Price> = HashMap::new();
         for (k, r) in &snap.litellm {
             if let Some(mut p) = row_to_price(r) {
+                // A zero-price listing (promotional or placeholder) must not hide a paid one.
+                if p.input == 0.0 && p.output == 0.0 {
+                    let bare = k.rsplit('/').next().unwrap_or(k);
+                    if fallback.get(bare).is_some_and(|f| f.input > 0.0 || f.output > 0.0) {
+                        continue;
+                    }
+                }
                 // Fill whole-request long-context tiers from models.dev when LiteLLM lacks them.
                 if p.input_above.is_none() {
                     let bare = k.rsplit('/').next().unwrap_or(k);
@@ -120,11 +138,24 @@ impl Pricing {
                 primary.insert(k.clone(), p);
             }
         }
-        Ok(Pricing { updated: snap.updated, primary, fallback, memo: Mutex::new(HashMap::new()) })
+        let families = latest_families(primary.keys().chain(fallback.keys()));
+        Ok(Pricing { version: snap.v, updated: snap.updated, primary, fallback, families, memo: Mutex::new(HashMap::new()) })
     }
 
     pub fn embedded() -> Pricing {
         Pricing::from_json(EMBEDDED).expect("embedded pricing snapshot is valid")
+    }
+
+    /// The refreshed snapshot at `path` when it is valid and neither older nor of an older format
+    /// than the embedded one,
+    /// otherwise the embedded snapshot.
+    pub fn load_best(path: &std::path::Path) -> Pricing {
+        let embedded = Pricing::embedded();
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| Pricing::from_json(&t).ok())
+            .filter(|p| p.version >= embedded.version && p.updated >= embedded.updated)
+            .unwrap_or(embedded)
     }
 
     /// Resolves a model (with an optional harness provider id) to a price entry.
@@ -152,6 +183,9 @@ impl Pricing {
             if m == *alias {
                 m = (*target).to_string();
             }
+        }
+        if let Some(target) = self.families.get(&m) {
+            m = target.clone();
         }
         // Free promotional variants are priced as their paid counterparts.
         if let Some(base) = m.strip_suffix("-free") {
@@ -232,6 +266,32 @@ impl Pricing {
             + tiered(u.cache_write_1h, rate_1h, rate_1h_above)
             + tiered(u.cache_read, price.cache_read, price.cache_read_above))
     }
+}
+
+/// Maps each Claude family name to its newest versioned key (`claude-opus-5-5` beats
+/// `claude-opus-5` and `claude-opus-4-8`); date-suffixed and variant keys are ignored.
+fn latest_families<'a>(keys: impl Iterator<Item = &'a String>) -> HashMap<String, String> {
+    let mut best: HashMap<String, ((u32, u32), String)> = HashMap::new();
+    for key in keys {
+        let Some(rest) = key.strip_prefix("claude-") else { continue };
+        for fam in CLAUDE_FAMILIES {
+            let Some(ver) = rest.strip_prefix(fam).and_then(|r| r.strip_prefix('-')) else { continue };
+            let parts: Vec<&str> = ver.split('-').collect();
+            let num = |s: &str| (!s.is_empty() && s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<u32>().ok()).flatten();
+            let v = match parts.as_slice() {
+                [a] => num(a).map(|a| (a, 0)),
+                [a, b] => num(a).zip(num(b)),
+                _ => None,
+            };
+            if let Some(v) = v {
+                let e = best.entry((*fam).to_string()).or_insert((v, key.clone()));
+                if v > e.0 {
+                    *e = (v, key.clone());
+                }
+            }
+        }
+    }
+    best.into_iter().map(|(f, (_, k))| (f, k)).collect()
 }
 
 fn best_fuzzy<'a>(
@@ -329,6 +389,25 @@ mod tests {
         assert!(f("mimo-v2.5-free", Some("opencode")).is_some());
         assert!(f("hy4-flash-free", Some("opencode")).is_some());
         assert!(f("go/hy4-flash", Some("evernight")).is_some());
+        assert_eq!(f("claude-fable-5-2", None).as_deref(), Some("claude-fable-5-2"));
+        assert_eq!(f("gpt-6.2-sol", Some("openai")).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(f("gpt-6.3-astra", Some("openai")).as_deref(), Some("gpt-6.3-astra"));
+        assert!(f("mai-code-2-flash", None).is_some());
+        let ember = p.find("go/muse-ember-1.1", Some("evernight")).expect("muse-ember-1.1 priced");
+        assert!(ember.1.input > 0.0);
+    }
+
+    #[test]
+    fn family_aliases_follow_newest_version() {
+        let keys: Vec<String> = ["claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-5-20260101", "claude-sonnet-5-5", "claude-sonnet-10"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let fams = latest_families(keys.iter());
+        assert_eq!(fams.get("opus").map(String::as_str), Some("claude-opus-5-5"));
+        assert_eq!(fams.get("sonnet").map(String::as_str), Some("claude-sonnet-10"));
+        let p = Pricing::embedded();
+        assert!(p.find("sonnet", None).is_some_and(|x| x.0.starts_with("claude-sonnet-")));
     }
 
     #[test]

@@ -2,12 +2,12 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TokenStats",
   "mainBinaryName": "TokenStats",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "identifier": "app.tokenstats.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:4317",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm pricing && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {

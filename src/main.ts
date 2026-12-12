@@ -4,7 +4,7 @@ import { appReady, appVersion, getProviders, loadReport, refreshPricing, resetPr
 import { cumulativeChart, heatmap, hideTip, hourBars, stackedBars, widthHint, type Series } from './charts';
 import { Analytics, RANGES, isoDay, parseDay, rangeWindow, type CustomRange, type Metric, type ModelRow, type RangeKey, type Totals, type Window } from './compute';
 import { compact, dateShort, duration, esc, hourLabel, hourRange, int, pct, pct2, rate, relativeTime, usd } from './format';
-import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, cycleHtml, diagnose, kpiHtml, subsidyHtml, tableHtml, type DiagCfg } from './diagnostics';
+import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, diagnose, overviewHtml, tableHtml, type DiagCfg } from './diagnostics';
 import { icon } from './icons';
 import type { CatalogEntry, ProviderConfig, Report } from './types';
 
@@ -170,11 +170,9 @@ function setDiagCfg(patch: Partial<DiagCfg>): void {
 function diagnosticsPage(): string {
   const t = diagTarget();
   const cfg = diagCfg();
-  const label = t.index < 0 ? 'All providers' : report!.harnesses[t.index].label;
   const providersList = report!.harnesses.map((h, index) => ({ index, label: h.label })).filter((p) => report!.harnesses[p.index].found);
-  return `<section>
-    <div class="section-head"><div><h2>Diagnostics</h2><p class="sub">Weekly reset cycles · ${esc(label)}</p></div></div>
-    ${controlsHtml(providersList, String(t.index), cfg, settings.weekStart)}
+  return `<section class="diag-head">
+    <div class="section-head"><h2>Diagnostics</h2>${controlsHtml(providersList, String(t.index), cfg, settings.weekStart)}</div>
   </section>
   <div id="diag-body">${diagBody()}</div>`;
 }
@@ -187,11 +185,8 @@ function diagBody(): string {
   const notice = unpriced
     ? `<div class="card card-pad notice">No public API price applies to this provider's models, so costs read $0. Token counts are still complete.</div>`
     : '';
-  return `${notice}${kpiHtml(d, diagCfg().price)}
-    <section class="diag-grid">
-      ${chartCardHtml(settings.diagMetric)}
-      <div class="diag-side">${cycleHtml(d)}${subsidyHtml(d, diagCfg().price)}</div>
-    </section>
+  return `${notice}${overviewHtml(d, diagCfg().price)}
+    ${chartCardHtml(d, settings.diagMetric)}
     ${tableHtml(d, settings.diagMetric)}`;
 }
 
@@ -229,8 +224,7 @@ function bindDiagnostics(): void {
     const v = parseFloat(el.value);
     setDiagCfg({ price: Number.isFinite(v) && v >= 0 ? v : null });
     const d = diagnose(A!, diagTarget().index, diagCfg());
-    if (document.getElementById('diag-subsidy')) swap('diag-subsidy', subsidyHtml(d, diagCfg().price));
-    if (document.getElementById('diag-kpis')) swap('diag-kpis', kpiHtml(d, diagCfg().price));
+    if (document.getElementById('diag-overview')) swap('diag-overview', overviewHtml(d, diagCfg().price));
   });
 }
 
@@ -447,7 +441,7 @@ function modelsSection(w: Window): string {
         </tr></thead>
         <tbody>${body}</tbody>
       </table></div>
-      <div class="table-foot">Cost is computed from public list prices (LiteLLM, snapshot ${esc(report!.pricing_updated)}), including cache-read and cache-write rates and long-context tiers. A cost recorded by the harness itself is used where present. Free promotional variants are priced as their paid counterparts.</div>
+      <div class="table-foot">Cost is computed from public list prices (LiteLLM and models.dev, snapshot ${esc(report!.pricing_updated)}, refreshed daily and whenever a new model appears; models listed only by resellers use the most common listed price), including cache-read and cache-write rates and long-context tiers. A cost recorded by the harness itself is used where present. Free promotional variants are priced as their paid counterparts.</div>
     </div>
   </section>`;
 }
@@ -482,7 +476,7 @@ function drawer(): string {
       <div class="setting"><h4>Week starts on</h4>
         <div class="segmented" role="group"><button data-week="1" aria-pressed="${settings.weekStart === 1}">Monday</button><button data-week="0" aria-pressed="${settings.weekStart === 0}">Sunday</button></div>
       </div>
-      <div class="setting"><h4>Pricing</h4><p>List prices from LiteLLM, with long-context tiers from models.dev. Refreshed automatically once a day.</p>
+      <div class="setting"><h4>Pricing</h4><p>List prices from LiteLLM and models.dev, with long-context tiers. Refreshed automatically once a day, and within the hour when a new model without a price is used. Models listed only by resellers take the most common listed price.</p>
         <div class="btn-row"><button class="text-btn" id="update-pricing">Update prices now</button><span class="small-note" id="pricing-note">Snapshot ${esc(report?.pricing_updated ?? '–')}</span></div>
       </div>
       <div class="setting"><h4>Data</h4><p>Only new or changed log files are parsed on refresh. A full rescan rebuilds the cache.</p>
@@ -757,13 +751,32 @@ appVersion().then((v) => {
   render();
 });
 loadProviders();
-refresh(false).then(async () => {
-  if (Date.now() - settings.pricingCheckedAt > 86_400_000) {
+/** Harness providers that run models locally; their models never carry an API price. */
+const LOCAL_PROVIDERS = new Set(['localllm', 'ollama', 'lmstudio', 'llama.cpp', 'local']);
+
+/** True when the report holds a paid-looking model that the price table does not know yet. */
+function hasUnpricedModel(): boolean {
+  return !!report?.models.some(
+    (m) => !m.price && !m.stored_cost && !m.credited && !/-free$|^big-pickle$/.test(m.name) && !LOCAL_PROVIDERS.has((m.provider ?? '').toLowerCase()),
+  );
+}
+
+/**
+ * Keeps prices current without manual edits: a refresh runs once a day, and within the hour
+ * when a newly used model has no price yet (LiteLLM and models.dev usually list a new model
+ * within days of release). Also runs while the window stays open in the tray.
+ */
+function maybeUpdatePricing(): void {
+  const age = Date.now() - settings.pricingCheckedAt;
+  if (age > 86_400_000 || (age > 3_600_000 && hasUnpricedModel())) {
     updatePricing().catch(() => {
       /* offline: keep the current snapshot */
     });
   }
-});
+}
+
+refresh(false).then(maybeUpdatePricing);
+setInterval(maybeUpdatePricing, 3_600_000);
 
 /* --------------------------------------------------------------- providers */
 

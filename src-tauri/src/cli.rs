@@ -20,7 +20,13 @@ fn main() {
     let mut scanner = Scanner::new(cache);
     let res = scanner.scan(&list);
     let data: Vec<_> = list.into_iter().zip(res.data).collect();
-    let pricing = Pricing::embedded();
+    // The desktop app's refreshed snapshot, when present and newer than the embedded one.
+    let pricing = match std::env::var_os("LOCALAPPDATA") {
+        Some(dir) if !args.iter().any(|a| a == "--embedded-pricing") => {
+            Pricing::load_best(&std::path::PathBuf::from(dir).join("app.tokenstats.desktop").join("pricing.json"))
+        }
+        _ => Pricing::embedded(),
+    };
     let rep = report::build(&data, &pricing, res.millis, res.parsed_files, res.cached_files);
     if args.iter().any(|a| a == "--json") {
         println!("{}", serde_json::to_string(&rep).unwrap());

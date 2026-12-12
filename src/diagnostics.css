@@ -35,13 +35,16 @@ main.diag {
   color: var(--bad);
 }
 
-/* ---- toolbar */
+/* ---- header: title left, controls right */
+.diag-head .section-head {
+  align-items: center;
+  margin-bottom: 0;
+}
 .diag-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 18px;
-  padding: 8px 12px;
+  gap: 8px 16px;
 }
 .diag-bar .field {
   display: inline-flex;
@@ -130,32 +133,80 @@ main.diag {
   color: var(--text-3);
   font-size: 12px;
 }
-.diag-bar .bar-note {
-  margin-left: auto;
-  color: var(--text-3);
-  font-size: 11.5px;
-}
 
-/* ---- KPI strip */
-.diag-kpis {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+/* ---- summary band: current cycle, then four equal figures */
+.diag-overview {
+  display: grid;
+  grid-template-columns: minmax(300px, 2fr) repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  background: var(--border);
 }
-.diag-kpis .kpi-row {
+.stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 12px 14px 11px;
+  background: linear-gradient(180deg, var(--card-hi), transparent 90px), var(--surface);
+}
+.stat-label {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-period {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-weight: 450;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.stat-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
+  margin-top: 4px;
 }
-.diag-kpis .kpi .value {
-  margin-top: 3px;
-  flex: 0 1 auto;
+.stat-value {
+  font: 600 21px/1.15 var(--font-display);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.stat-sub {
+  margin-top: auto;
+  padding-top: 4px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-current .stat-row {
+  align-items: baseline;
+}
+.stat-proj {
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.stat-proj b {
+  color: var(--text);
+  font-weight: 650;
+}
+.stat-current .meter-track {
+  margin-top: 9px;
 }
 .spark {
   flex: none;
-  width: 54px;
+  width: 52px;
   height: 22px;
-  margin-top: 2px;
   overflow: visible;
 }
 .spark-line {
@@ -173,32 +224,30 @@ main.diag {
   fill: var(--brand);
 }
 
-/* ---- chart and side column */
-.diag-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.9fr) minmax(250px, 1fr);
-  gap: 14px;
-  align-items: stretch;
+/* ---- chart */
+.diag-chart-card .card-title {
+  flex-wrap: wrap;
 }
-.diag-side {
-  display: grid;
-  gap: 14px;
-  align-content: start;
+.diag-chart-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   min-width: 0;
 }
-.diag-chart-card {
-  display: flex;
-  flex-direction: column;
-}
 .diag-chart-host {
-  flex: 1;
   min-height: 190px;
 }
 .diag-legend {
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0;
+  color: var(--text-2);
   font-size: 11.5px;
+}
+.diag-legend b {
+  color: var(--text);
+  font-weight: 650;
 }
 .diag-legend .lg {
   display: inline-block;
@@ -265,10 +314,6 @@ main.diag {
   stroke-width: 1;
   stroke-dasharray: 4 4;
 }
-.diag-chart .avg-label {
-  fill: var(--text-2);
-  font-weight: 600;
-}
 .diag-chart .trend-line {
   fill: none;
   stroke: var(--text);
@@ -305,15 +350,15 @@ main.diag {
 /* ---- current cycle meter */
 .meter-track {
   position: relative;
-  height: 8px;
-  border-radius: 4px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--surface-3);
   overflow: visible;
 }
 .meter-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 4px;
+  border-radius: 3px;
   background: linear-gradient(90deg, var(--brand-2), var(--brand));
 }
 .meter-proj {
@@ -321,7 +366,7 @@ main.diag {
   top: 0;
   bottom: 0;
   background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--brand) 40%, transparent) 0 3px, transparent 3px 6px);
-  border-radius: 0 4px 4px 0;
+  border-radius: 0 3px 3px 0;
 }
 .meter-avg {
   position: absolute;
@@ -332,113 +377,6 @@ main.diag {
   border-radius: 1px;
   background: var(--text);
 }
-.diag-cycle .meter-legend {
-  margin-top: 9px;
-  gap: 3px 14px;
-  font-size: 11.5px;
-}
-.diag-cycle .meter-legend b {
-  color: var(--text);
-  font-weight: 650;
-}
-.diag-cycle .sw.fill {
-  background: var(--brand);
-}
-.diag-cycle .sw.proj {
-  background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--brand) 55%, transparent) 0 2px, transparent 2px 4px);
-}
-.diag-cycle .sw.avg {
-  width: 2px;
-  height: 10px;
-  background: var(--text);
-}
-.time-track {
-  height: 3px;
-  margin-top: 11px;
-  border-radius: 2px;
-  background: var(--surface-3);
-  overflow: hidden;
-}
-.time-track span {
-  display: block;
-  height: 100%;
-  background: var(--text-3);
-  border-radius: 2px;
-}
-.time-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 5px;
-  color: var(--text-3);
-  font-size: 11.5px;
-}
-
-/* ---- subsidy */
-.sub-bars {
-  display: grid;
-  gap: 7px;
-  margin: 2px 0 10px;
-}
-.sub-row {
-  display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-2);
-  font-size: 12px;
-}
-.sub-row b {
-  min-width: 64px;
-  text-align: right;
-  color: var(--text);
-  font-weight: 650;
-}
-.sub-track {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--surface-3);
-  overflow: hidden;
-}
-.sub-track i {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: var(--text-3);
-}
-.sub-track i.value {
-  background: linear-gradient(90deg, var(--brand-2), var(--brand));
-}
-.facts {
-  display: grid;
-  gap: 0;
-  margin: 0;
-}
-.facts > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 5px 0;
-  border-top: 1px solid var(--border);
-  font-size: 12px;
-}
-.facts dt {
-  color: var(--text-2);
-}
-.facts dd {
-  margin: 0;
-  font-weight: 650;
-}
-.diag-note {
-  margin: 8px 0 0;
-  color: var(--text-3);
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-.diag-sub > .diag-note:first-of-type {
-  margin-top: 0;
-}
-
 /* ---- table */
 .diag-table-card .table-scroll {
   max-height: 340px;
@@ -537,20 +475,20 @@ main.diag {
 
 /* ---- responsive */
 @media (max-width: 1180px) {
-  .diag-kpis {
+  .diag-overview {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .stat-current {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 900px) {
-  .diag-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .diag-bar .bar-note {
-    display: none;
+  .diag-chart-tools {
+    flex-wrap: wrap;
   }
 }
 @media (max-width: 620px) {
-  .diag-kpis {
+  .diag-overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

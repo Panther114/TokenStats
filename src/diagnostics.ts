@@ -246,7 +246,7 @@ function sparkline(values: number[], w = 116, h = 36): string {
 
 /* -------------------------------------------------------------------- views */
 
-/** Toolbar: provider, weekly reset and plan price on one line. */
+/** Header controls: provider, weekly reset and plan price, inline with the page title. */
 export function controlsHtml(
   providers: { index: number; label: string }[],
   selected: string,
@@ -255,12 +255,12 @@ export function controlsHtml(
 ): string {
   const days = Array.from({ length: 7 }, (_, i) => (weekStart + i) % 7);
   const hours = Array.from({ length: 24 }, (_, h) => h);
-  return `<section class="card diag-bar" id="diag-controls" aria-label="Diagnostics settings">
+  return `<div class="diag-bar" id="diag-controls" role="group" aria-label="Diagnostics settings">
     <label class="field"><span>Provider</span>
       <span class="pill-select"><select id="diag-provider" aria-label="Provider">${[{ index: -1, label: 'All providers' }, ...providers]
         .map((p) => `<option value="${p.index}" ${String(p.index) === selected ? 'selected' : ''}>${esc(p.label)}</option>`)
         .join('')}</select></span></label>
-    <span class="field"><span>Resets</span>
+    <span class="field" title="Seven-day cycles start at this local time; each response counts toward the hour it was produced."><span>Reset</span>
       <span class="pill-select"><select id="diag-weekday" aria-label="Reset weekday">${days
         .map((d) => `<option value="${d}" ${d === cfg.weekday ? 'selected' : ''}>${WEEKDAYS[d]}</option>`)
         .join('')}</select></span>
@@ -268,93 +268,60 @@ export function controlsHtml(
         .map((h) => `<option value="${h}" ${h === cfg.hour ? 'selected' : ''}>${hourLabel(h)}</option>`)
         .join('')}</select></span></span>
     <label class="field"><span>Plan</span>
-      <span class="pill-input"><span class="adorn">$</span><input id="diag-price" type="number" min="0" step="any" inputmode="decimal" placeholder="200" value="${cfg.price ?? ''}" aria-label="Plan price in US dollars per month"><span class="unit">/ month</span></span></label>
-    <span class="bar-note">Seven-day cycles from the local reset time · each response counts toward the hour it was produced</span>
-  </section>`;
+      <span class="pill-input"><span class="adorn">$</span><input id="diag-price" type="number" min="0" step="any" inputmode="decimal" placeholder="Price" value="${cfg.price ?? ''}" aria-label="Plan price in US dollars per month"><span class="unit">/ mo</span></span></label>
+  </div>`;
 }
 
-function kpi(label: string, value: string, sub: string, opts: { tone?: string; visual?: string } = {}): string {
-  return `<div class="kpi"><div class="label">${label}</div>
-    <div class="kpi-row"><div class="value num ${opts.tone ?? ''}">${value}</div>${opts.visual ?? ''}</div>
-    <div class="sub">${sub}</div></div>`;
+function stat(label: string, value: string, sub: string, opts: { tone?: string; visual?: string; title?: string } = {}): string {
+  return `<div class="stat"${opts.title ? ` title="${esc(opts.title)}"` : ''}><div class="stat-label">${label}</div>
+    <div class="stat-row"><div class="stat-value num ${opts.tone ?? ''}">${value}</div>${opts.visual ?? ''}</div>
+    <div class="stat-sub">${sub}</div></div>`;
 }
 
-/** One KPI strip: running cycle, projection, averages, trend, peak and plan multiplier. */
-export function kpiHtml(d: Diagnostic, price: number | null): string {
+/**
+ * Summary band: the running cycle (spend, projection and a meter against the average) followed
+ * by the weekly average, trend, peak week and plan value. Each figure appears once.
+ */
+export function overviewHtml(d: Diagnostic, price: number | null): string {
   const n = d.complete.length;
-  const recent = d.recent.length;
+  const spent = d.current.cost;
+  const projected = d.projected;
   const avg = n ? d.avgCost : null;
-  const vsAvg = d.projected !== null && avg !== null && avg > 0 ? d.projected / avg - 1 : null;
+  const vsAvg = projected !== null && avg !== null && avg > 0 ? projected / avg - 1 : null;
+  const scale = Math.max(spent, projected ?? 0, avg ?? 0) * 1.08 || 1;
+  const at = (v: number) => `${Math.min(100, (v / scale) * 100).toFixed(2)}%`;
+  const projWidth = projected !== null && projected > spent ? ((projected - spent) / scale) * 100 : 0;
+  const left = d.nextReset.getTime() - Date.now();
+  const meter = `<div class="meter-track" role="img" aria-label="Spent ${usd(spent)}${projected === null ? '' : `, projected ${usd(projected)}`}${avg === null ? '' : `, average week ${usd(avg)}`}">
+      <span class="meter-fill" style="width:${at(spent)}"></span>
+      ${projWidth > 0 ? `<span class="meter-proj" style="left:${at(spent)};width:${projWidth.toFixed(2)}%"></span>` : ''}
+      ${avg === null ? '' : `<span class="meter-avg" style="left:${at(avg)}" title="Average week ${usd(avg)}"></span>`}
+    </div>`;
+  const current = `<div class="stat stat-current">
+      <div class="stat-label">Current cycle <span class="stat-period">${periodLabel(d.current)}</span></div>
+      <div class="stat-row"><div class="stat-value num">${usd(spent)}</div>
+        <div class="stat-proj">${projected === null ? 'Projection after 10% of the cycle' : `Projected <b class="num">${usd(projected)}</b>${vsAvg === null ? '' : ` <span class="num ${vsAvg > 0.005 ? 'bad' : vsAvg < -0.005 ? 'good' : ''}">${signed(vsAvg)}</span>`}`}</div></div>
+      ${meter}
+      <div class="stat-sub" title="Resets ${stamp(d.nextReset)}">${Math.round(d.elapsed * 100)}% elapsed · resets in ${countdown(left)}</div>
+    </div>`;
+
   const arrow = d.trend === 'rising' ? '↗' : d.trend === 'falling' ? '↘' : '→';
   const tone = d.trend === 'rising' ? 'bad' : d.trend === 'falling' ? 'good' : '';
   const s = subsidy(d, price);
-  const left = d.nextReset.getTime() - Date.now();
-  return `<section class="card kpis diag-kpis" id="diag-kpis" aria-label="Summary">
-    ${kpi('This cycle', usd(d.current.cost), `${Math.round(d.elapsed * 100)}% elapsed · resets in ${countdown(left)}`)}
-    ${kpi('Projected end', d.projected === null ? '–' : usd(d.projected), vsAvg === null ? 'After 10% of the cycle' : `${signed(vsAvg)} against average`)}
-    ${kpi('Average week', n ? usd(d.avgCost) : '–', n ? `${n} complete · median ${usd(d.medianCost)}` : 'Needs one complete week')}
-    ${kpi('Last 4 weeks', recent ? usd(d.recentCost) : '–', recent ? `${compact(d.recentTokens)} tokens a week` : 'No complete week yet')}
-    ${kpi('Trend', d.slopePct === null ? '–' : `${arrow} ${signed(d.slopePct, 1)}`, d.slopePct === null ? 'Needs 3 complete weeks' : `per week · ${d.trend}`, { tone, visual: sparkline(d.complete.slice(-12).map((c) => c.cost)) })}
-    ${kpi('Peak week', d.peak ? usd(d.peak.cost) : '–', d.peak ? `${periodLabel(d.peak)}${d.avgCost > 0 ? ` · ${multiple(d.peak.cost / d.avgCost)}` : ''}` : 'No complete week yet')}
-    ${kpi('Plan multiplier', s.multiplier === null ? '–' : multiple(s.multiplier), s.multiplier === null ? (s.weeks ? 'Set the plan price' : 'Needs one complete week') : `${usd(s.monthly)} API value per ${usd(price!)}`)}
-  </section>`;
-}
+  const plan =
+    s.weeks === 0
+      ? stat('Plan value', '–', 'Needs one complete week')
+      : s.multiplier === null
+        ? stat('Monthly API value', usd(s.monthly), `Last ${s.weeks} weeks · ${usd(s.weekly)} a week`, { title: 'Enter the plan price to see the multiplier' })
+        : stat('Plan multiplier', multiple(s.multiplier), `${usd(s.monthly)} a month for ${usd(price!)}`, { tone: s.multiplier >= 1 ? 'good' : 'bad', title: `Last ${s.weeks} complete weeks${s.allTimeMultiplier === null ? '' : ` · all ${n} weeks ${multiple(s.allTimeMultiplier)}`}` });
 
-/** Running cycle: spend, projection and average on one scale, plus elapsed time. */
-export function cycleHtml(d: Diagnostic): string {
-  const spent = d.current.cost;
-  const projected = d.projected;
-  const avg = d.complete.length ? d.avgCost : null;
-  const scale = Math.max(spent, projected ?? 0, avg ?? 0) * 1.1 || 1;
-  const at = (v: number) => `${Math.min(100, (v / scale) * 100).toFixed(2)}%`;
-  const projWidth = projected !== null && projected > spent ? ((projected - spent) / scale) * 100 : 0;
-  const elapsed = Math.round(d.elapsed * 100);
-  return `<section class="card card-pad diag-cycle" aria-label="Current reset cycle">
-    <div class="card-title"><h3>Current cycle</h3><span class="hint">${periodLabel(d.current)}</span></div>
-    <div class="meter" role="img" aria-label="Spent ${usd(spent)}${projected === null ? '' : `, projected ${usd(projected)}`}${avg === null ? '' : `, average week ${usd(avg)}`}">
-      <div class="meter-track">
-        <span class="meter-fill" style="width:${at(spent)}"></span>
-        ${projWidth > 0 ? `<span class="meter-proj" style="left:${at(spent)};width:${projWidth.toFixed(2)}%"></span>` : ''}
-        ${avg === null ? '' : `<span class="meter-avg" style="left:${at(avg)}"></span>`}
-      </div>
-    </div>
-    <div class="legend meter-legend">
-      <span><i class="sw fill"></i>Spent <b class="num">${usd(spent)}</b></span>
-      ${projected === null ? '' : `<span><i class="sw proj"></i>Projected <b class="num">${usd(projected)}</b></span>`}
-      ${avg === null ? '' : `<span><i class="sw avg"></i>Average <b class="num">${usd(avg)}</b></span>`}
-    </div>
-    <div class="time-track" aria-hidden="true"><span style="width:${elapsed}%"></span></div>
-    <div class="time-meta"><span>${elapsed}% elapsed</span><span>Resets ${stamp(d.nextReset)}</span></div>
+  return `<section class="card diag-overview" id="diag-overview" aria-label="Summary">
+    ${current}
+    ${stat('Average week', n ? usd(d.avgCost) : '–', n ? `Median ${usd(d.medianCost)} · ${n} ${n === 1 ? 'week' : 'weeks'}` : 'Needs one complete week')}
+    ${stat('Trend', d.slopePct === null ? '–' : `${arrow} ${signed(d.slopePct, 1)}`, d.slopePct === null ? 'Needs 3 complete weeks' : `Per week · ${d.trend}`, { tone, visual: sparkline(d.complete.slice(-12).map((c) => c.cost)) })}
+    ${stat('Peak week', d.peak ? usd(d.peak.cost) : '–', d.peak ? `${periodLabel(d.peak)}${d.avgCost > 0 ? ` · ${multiple(d.peak.cost / d.avgCost)} avg` : ''}` : 'No complete week yet')}
+    ${plan}
   </section>`;
-}
-
-/** Plan subsidy: how much API-equivalent value the recent weeks return for the plan price. */
-export function subsidyHtml(d: Diagnostic, price: number | null): string {
-  const s = subsidy(d, price);
-  const head = `<div class="card-title"><h3>Plan subsidy</h3><span class="hint">Last ${s.weeks || 4} complete ${s.weeks === 1 ? 'week' : 'weeks'}</span></div>`;
-  let body: string;
-  if (s.weeks === 0) {
-    body = `<p class="diag-note">A multiplier needs at least one complete reset week of usage.</p>`;
-  } else if (price === null || price <= 0) {
-    body = `<p class="diag-note">Enter the monthly plan price in the toolbar to compare it with the API-equivalent value of the usage.</p>
-      <dl class="facts">
-        <div><dt>Average weekly value</dt><dd class="num">${usd(s.weekly)}</dd></div>
-        <div><dt>Monthly equivalent</dt><dd class="num">${usd(s.monthly)}</dd></div>
-      </dl>`;
-  } else {
-    const planPct = Math.min(100, Math.max(2, (price / Math.max(s.monthly, 1e-9)) * 100));
-    const saved = s.saved!;
-    body = `<div class="sub-bars" role="img" aria-label="Plan price ${usd(price)} compared with API value ${usd(s.monthly)} per month">
-        <div class="sub-row"><span>Plan</span><div class="sub-track"><i style="width:${planPct.toFixed(1)}%"></i></div><b class="num">${usd(price)}</b></div>
-        <div class="sub-row"><span>API value</span><div class="sub-track"><i class="value" style="width:100%"></i></div><b class="num">${usd(s.monthly)}</b></div>
-      </div>
-      <dl class="facts">
-        <div><dt>${saved >= 0 ? 'Subsidy' : 'Overpayment'} per month</dt><dd class="num ${saved >= 0 ? 'good' : 'bad'}">${saved >= 0 ? '+' : '−'}${usd(Math.abs(saved))}</dd></div>
-        <div><dt>Average weekly value</dt><dd class="num">${usd(s.weekly)}</dd></div>
-        <div><dt>All ${d.complete.length} complete ${d.complete.length === 1 ? 'week' : 'weeks'}</dt><dd class="num">${s.allTimeMultiplier === null ? '–' : multiple(s.allTimeMultiplier)}</dd></div>
-      </dl>${s.weeks < 4 ? `<p class="diag-note">Only ${s.weeks} complete ${s.weeks === 1 ? 'week is' : 'weeks are'} available; the estimate is less reliable.</p>` : ''}`;
-  }
-  return `<section class="card card-pad diag-sub" id="diag-subsidy">${head}${body}</section>`;
 }
 
 /** Every reset cycle with status, usage, cost and the change against average and previous week. */
@@ -409,7 +376,8 @@ function node<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string
   return e;
 }
 
-function niceMax(v: number): number {
+/** Smallest round step (1, 2, 2.5 or 5 times a power of ten) not below `v`. */
+function niceStep(v: number): number {
   if (v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
   const f = v / p;
@@ -423,12 +391,15 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
   const cycles = d.cycles.slice(0, 20).reverse();
   const n = cycles.length;
   const width = Math.max(340, host.clientWidth || 880);
-  const height = width < 620 ? 190 : 236;
-  const m = { l: 48, r: 12, t: 14, b: 24 };
+  const height = width < 620 ? 190 : 220;
+  const m = { l: 52, r: 8, t: 10, b: 24 };
   const projected = metric === 'cost' ? d.projected : d.elapsed >= 0.1 ? d.current.tokens / d.elapsed : null;
   const values = cycles.map((c) => c[metric]);
   const avg = mean(d.complete.map((c) => c[metric]));
-  const max = niceMax(Math.max(...values, projected ?? 0, avg) * 1.06);
+  const step = niceStep(Math.max(...values, projected ?? 0, avg) * 1.06 / 4);
+  const ticks = Math.max(1, Math.ceil((Math.max(...values, projected ?? 0, avg) * 1.06) / step));
+  const max = step * ticks;
+  const tick = metric === 'cost' ? (v: number) => (v >= 1000 ? `$${compact(v)}` : `$${step < 1 ? v.toFixed(2) : Math.round(v)}`) : (v: number) => compact(v);
   const plotW = width - m.l - m.r;
   const plotH = height - m.t - m.b;
   const bw = plotW / n;
@@ -451,11 +422,11 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
   defs.appendChild(hatch);
   svg.appendChild(defs);
 
-  for (let i = 0; i <= 3; i++) {
-    const v = (max * i) / 3;
+  for (let i = 0; i <= ticks; i++) {
+    const v = step * i;
     svg.appendChild(node('line', { x1: m.l, x2: width - m.r, y1: y(v), y2: y(v), class: i === 0 ? 'axis' : 'grid' }));
     const t = node('text', { x: m.l - 8, y: y(v) + 3.5, class: 'tick', 'text-anchor': 'end' });
-    t.textContent = fmt(v);
+    t.textContent = tick(v);
     svg.appendChild(t);
   }
   const labelEvery = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / 78))));
@@ -494,9 +465,6 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
   }
   if (d.complete.length) {
     svg.appendChild(node('line', { x1: m.l, x2: width - m.r, y1: y(avg), y2: y(avg), class: 'avg-line' }));
-    const t = node('text', { x: width - m.r, y: y(avg) - 5, class: 'tick avg-label', 'text-anchor': 'end' });
-    t.textContent = `Average ${fmt(avg)}`;
-    svg.appendChild(t);
   }
 
   cycles.forEach((c, i) => {
@@ -518,19 +486,28 @@ export function cycleChart(host: HTMLElement, d: Diagnostic, metric: 'cost' | 't
   host.appendChild(svg);
 }
 
-/** Chart panel: metric switch, plot area and legend. */
-export function chartCardHtml(metric: 'cost' | 'tokens'): string {
+/** Chart panel: metric switch, plot area and a legend listing only the series present. */
+export function chartCardHtml(d: Diagnostic, metric: 'cost' | 'tokens'): string {
+  const fmt = metric === 'cost' ? (v: number) => usd(v) : (v: number) => compact(v);
+  const shown = d.cycles.slice(0, 20);
+  const projected = metric === 'cost' ? d.projected : d.elapsed >= 0.1 ? d.current.tokens / d.elapsed : null;
+  const fit = d.complete.slice(-12);
+  const items = [
+    '<span><i class="lg complete"></i>Complete</span>',
+    '<span><i class="lg current"></i>In progress</span>',
+    shown.some((c) => c.kind === 'partial') ? '<span><i class="lg partial"></i>Partial</span>' : '',
+    projected !== null && projected > d.current[metric] ? `<span><i class="lg proj"></i>Projected <b class="num">${fmt(projected)}</b></span>` : '',
+    d.complete.length ? `<span><i class="lg avg"></i>Average <b class="num">${fmt(mean(d.complete.map((c) => c[metric])))}</b></span>` : '',
+    fit.length >= 3 ? '<span><i class="lg trend"></i>Trend</span>' : '',
+  ].join('');
   return `<section class="card card-pad diag-chart-card" id="diag-chart-card">
     <div class="card-title">
       <h3>Usage per cycle</h3>
+      <div class="diag-chart-tools"><div class="legend diag-legend">${items}</div>
       <div class="segmented small" role="group" aria-label="Chart metric">${(['cost', 'tokens'] as const)
         .map((m) => `<button data-diag-metric="${m}" aria-pressed="${metric === m}">${m === 'cost' ? 'Cost' : 'Tokens'}</button>`)
-        .join('')}</div>
+        .join('')}</div></div>
     </div>
     <div class="chart-host diag-chart-host" id="diag-chart"></div>
-    <div class="legend diag-legend">
-      <span><i class="lg complete"></i>Complete</span><span><i class="lg current"></i>In progress</span><span><i class="lg partial"></i>Partial</span>
-      <span><i class="lg proj"></i>Projection</span><span><i class="lg avg"></i>Average</span><span><i class="lg trend"></i>Trend</span>
-    </div>
   </section>`;
 }

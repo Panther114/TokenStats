@@ -1,5 +1,5 @@
 import type { ProviderConfig, ProvidersState, Report } from './types';
-import { compactLiteLLM, compactModelsDev } from './pricing-compact.js';
+import { SNAPSHOT_VERSION, compactLiteLLM, compactModelsDev } from './pricing-compact.js';
 
 declare const __APP_VERSION__: string;
 
@@ -63,6 +63,6 @@ export async function refreshPricing(): Promise<string> {
   } catch {
     /* models.dev is optional */
   }
-  const snapshot = { updated: new Date().toISOString().slice(0, 10), litellm, modelsdev };
+  const snapshot = { v: SNAPSHOT_VERSION, updated: new Date().toISOString().slice(0, 10), litellm, modelsdev };
   return invoke<string>('set_pricing', { snapshot: JSON.stringify(snapshot) });
 }

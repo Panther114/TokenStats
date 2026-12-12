@@ -130,11 +130,7 @@ pub fn run() {
             let dir = app.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("TokenStats"));
             let pricing_path = dir.join("pricing.json");
             let providers_path = dir.join("providers.json");
-            let pricing = std::fs::read_to_string(&pricing_path)
-                .ok()
-                .and_then(|t| Pricing::from_json(&t).ok())
-                .filter(|p| p.updated >= Pricing::embedded().updated)
-                .unwrap_or_else(Pricing::embedded);
+            let pricing = Pricing::load_best(&pricing_path);
             app.manage(AppState {
                 scanner: Mutex::new(Scanner::new(Some(dir.join("scan-cache.bin")))),
                 pricing: Mutex::new(pricing),

@@ -26,11 +26,11 @@
 ## Features
 
 - **19 harnesses:** Claude Code (including subagents), Codex, OpenCode, Evernight, Gemini CLI, Qwen Code, GitHub Copilot CLI, DeepSeek Harness, Amp, Goose, Kimi CLI, Grok CLI and more, detected automatically.
-- **Cost:** API-equivalent spend from public list prices, including cache rates and long-context tiers.
+- **Cost:** API-equivalent spend from public list prices (LiteLLM and models.dev), including cache rates and long-context tiers. Prices refresh automatically once a day and within the hour when a newly used model has no price; models listed only by resellers take the most common listed price. Each release build embeds a fresh price snapshot.
 - **Insight:** contribution heatmaps, daily tokens or cost per harness, cache hit rates, streaks, peak hours and a sortable per-model table.
 - **Diagnostics:** per-provider usage and API-equivalent cost for each weekly reset cycle (set to the hour), averages, spending trend, projection of the running cycle, and a subsidy multiplier from the monthly plan price.
 - **Ranges:** 7 days, 30 days, 90 days, 1 year, all time, or a custom date range.
-- **Private:** reads local log files read-only; the only network request is an optional daily price refresh.
+- **Private:** reads local log files read-only; the only network requests are the automatic price refreshes.
 
 ## Installation
 

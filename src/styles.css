@@ -9,7 +9,7 @@
   --border-strong: #d6d6db;
   --text: #18181b;
   --text-2: #52525b;
-  --text-3: #8e8e96;
+  --text-3: #686872;
   --cell-0: #efeff1;
   --grid: #f0f0f2;
   --axis: #d4d4d8;
@@ -35,7 +35,7 @@
     --border-strong: #303036;
     --text: #ededef;
     --text-2: #a1a1aa;
-    --text-3: #6b6b73;
+    --text-3: #9898a3;
     --cell-0: #1d1d21;
     --grid: #1f1f23;
     --axis: #34343a;
@@ -56,7 +56,7 @@
   --border-strong: #303036;
   --text: #ededef;
   --text-2: #a1a1aa;
-  --text-3: #6b6b73;
+  --text-3: #9898a3;
   --cell-0: #1d1d21;
   --grid: #1f1f23;
   --axis: #34343a;
@@ -320,9 +320,8 @@ main {
   margin-top: 3px;
   color: var(--text-2);
   font-size: 11.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: balance;
+  line-height: 1.45;
 }
 .split-bar {
   display: flex;
@@ -503,7 +502,7 @@ main {
 }
 .mini-stats {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.65fr);
   border-top: 1px solid var(--border);
   padding-top: 8px;
   gap: 8px;
@@ -711,18 +710,76 @@ table.models {
 .models tbody tr:hover td {
   background: var(--surface-2);
 }
-.model-name {
-  font-weight: 600;
-  color: var(--text);
+
+.model-list {
+  table-layout: fixed;
 }
-.model-sub {
-  color: var(--text-3);
-  font-size: 11.5px;
-  margin-top: 1px;
+.model-list :is(th, td) {
+  padding: 9px 6px;
+}
+.model-list th {
+  background: var(--surface-2);
+  white-space: normal;
+}
+.model-list th:first-child { width: 17%; }
+.model-list th:nth-child(2) { width: 16%; }
+.model-list th:nth-child(8) { width: 11%; }
+.model-list th:nth-child(9) { width: 13%; }
+.model-list th:last-child { width: 9%; }
+.model-list td:nth-child(9) {
+  white-space: normal;
+  font-size: 12px;
+}
+.model-list .rates .muted {
+  display: block;
+}
+.model-name {
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
 }
 .chips {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
+}
+@media (max-width: 1199px) {
+  .model-list .share .bar { display: none; }
+  .model-list th:first-child { width: 15%; }
+  .model-list th:nth-child(8) { width: 8%; }
+  .model-list th:last-child { width: 10%; }
+  .model-list th { padding-inline: 4px; }
+}
+/* Keep every sortable field visible at desktop minimum width. */
+@media (max-width: 999px) {
+  .model-list tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(6, 9.6%) 12%;
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+    padding: 6px 0;
+    row-gap: 4px;
+  }
+  table.model-list tr > :is(th, td) {
+    width: auto;
+    position: static;
+    padding: 2px 4px;
+    border: 0;
+    background: transparent;
+  }
+  table.model-list tr > th:nth-child(n) { width: auto; }
+  table.model-list tr > :first-child { padding-left: 12px; }
+  table.model-list tr > :last-child { padding-right: 12px; }
+  table.model-list tr > :nth-child(2) { grid-area: 2 / 2 / 3 / 9; }
+  table.model-list tr > :nth-child(9) { grid-area: 2 / 1 / 3 / 2; padding-left: 12px; }
+  .model-list .rates .muted { display: inline; }
+  .model-list .rates .muted::before { content: ' · '; }
+  .model-list th { overflow-wrap: anywhere; }
+  .model-list .chips { padding-right: 8px; }
+  .model-list td[colspan] { grid-column: 1 / -1; }
+  .model-list thead, .model-list tbody, table.model-list { display: block; }
+  .model-list thead, .model-list tbody tr:hover { background: var(--surface-2); }
 }
 .chip {
   display: inline-flex;
@@ -1158,7 +1215,7 @@ html {
 .topbar {
   /* Opaque on purpose: backdrop blur repaints every scroll frame without GPU compositing. */
   background: var(--bg);
-  box-shadow: 0 1px 0 var(--border), 0 8px 24px -16px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 0 var(--border), 0 4px 12px -8px rgba(0, 0, 0, 0.2);
 }
 .brand > span:first-of-type {
   background: linear-gradient(90deg, var(--text) 0%, var(--text) 55%, var(--brand) 100%);
@@ -1219,10 +1276,7 @@ html {
 .kpi:first-child .value,
 .kpi:nth-child(2) .value {
   font-size: 25px;
-  background: linear-gradient(90deg, var(--brand-2), var(--brand));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--text);
 }
 
 /* provider cards: accent bar and tint in the provider color */

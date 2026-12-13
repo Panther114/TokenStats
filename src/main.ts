@@ -407,15 +407,14 @@ function modelsSection(w: Window): string {
         .map((r) => {
           const p = r.price;
           const ledgerOnly = r.credited;
-          const sub = r.providers.join(', ');
           const pricedAs = ledgerOnly ? "Evernight ledger" : r.priceKey ? `Priced as ${r.priceKey}` : 'No public API price';
           const rates = ledgerOnly ? '<span class="muted">Evernight credits</span>' : p
-            ? `<div class="rates num" title="Input ${rate(p[0])} · Output ${rate(p[1])} · Cache read ${rate(p[3])} · Cache write ${rate(p[2])}${r.long ? ` · Above ${compact(r.long[2])} context: input ${rate(r.long[0])}, output ${rate(r.long[1])}` : ''}">${rate(p[0])} / ${rate(p[1])} <span class="muted">· ${rate(p[3])} / ${rate(p[2])}${r.long ? ' · tiered' : ''}</span></div>`
+            ? `<div class="rates num" title="Input ${rate(p[0])} · Output ${rate(p[1])} · Cache read ${rate(p[3])} · Cache write ${rate(p[2])}${r.long ? ` · Above ${compact(r.long[2])} context: input ${rate(r.long[0])}, output ${rate(r.long[1])}` : ''}">${rate(p[0])} / ${rate(p[1])} <span class="muted">${rate(p[3])} / ${rate(p[2])}${r.long ? ' · tiered' : ''}</span></div>`
             : r.storedCost
               ? `<span class="muted">Recorded by harness</span>`
               : `<span class="muted" title="No public API list price is published for this model (free, preview or local model).">No public price</span>`;
           return `<tr>
-            <td title="${esc(pricedAs)}"><div class="model-name">${esc(r.name)}</div>${sub ? `<div class="model-sub">${esc(sub)}</div>` : ''}</td>
+            <td title="${esc(r.name)} · ${esc(pricedAs)}"><div class="model-name">${esc(r.name)}</div></td>
             <td style="text-align:left"><span class="chips">${r.harnesses.map((h) => `<span class="chip" style="--c:${color(h)}">${esc(report!.harnesses[h].label)}</span>`).join('')}</span></td>
             <td>${int(r.responses)}</td>
             <td title="${int(r.input + r.cacheWrite)} total · ${int(r.input)} fresh input · ${int(r.cacheWrite)} cache write">${compact(r.input + r.cacheWrite)}</td>
@@ -435,9 +434,9 @@ function modelsSection(w: Window): string {
       <div class="filter-row">${filters}</div>
     </div>
     <div class="card">
-      <div class="table-scroll"><table class="models">
+      <div class="table-scroll"><table class="models model-list">
         <thead><tr>
-          ${th('Model', 'name')}<th style="text-align:left">Provider</th>${th('Responses', 'responses')}${th('Input', 'combinedInput', 'Fresh input and cache-write tokens')}${th('Output', 'output', 'Output tokens, including reasoning')}${th('Cache read', 'cacheRead')}${th('Cache hit rate', 'cacheHitRate', 'Cache read / (fresh input + cache read + cache write)')}${th('Total', 'tokens')}<th style="text-align:left" title="USD per million tokens: input / output · cache read / cache write">Price / 1M</th>${th('Cost', 'cost')}
+          ${th('Model', 'name')}<th style="text-align:left">Provider</th>${th('Responses', 'responses')}${th('Input', 'combinedInput', 'Fresh input and cache-write tokens')}${th('Output', 'output', 'Output tokens, including reasoning')}${th('Cache read', 'cacheRead')}${th('Hit rate', 'cacheHitRate', 'Cache read / (fresh input + cache read + cache write)')}${th('Total', 'tokens')}<th style="text-align:left" title="USD per million tokens: input / output · cache read / cache write">Price / 1M</th>${th('Cost', 'cost')}
         </tr></thead>
         <tbody>${body}</tbody>
       </table></div>

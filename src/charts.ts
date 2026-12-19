@@ -268,7 +268,7 @@ export function cumulativeChart(host: HTMLElement, cal: Calendar, w: Window, ser
 
 /* ------------------------------------------------------ stacked bar chart */
 
-export function stackedBars(host: HTMLElement, cal: Calendar, w: Window, series: Series[], format: (v: number) => string): void {
+export function stackedBars(host: HTMLElement, cal: Calendar, w: Window, series: Series[], format: (v: number) => string, ariaLabel = 'Daily stacked bar chart'): void {
   host.replaceChildren();
   const width = hostWidth(host) || 800;
   const height = 170;
@@ -288,7 +288,7 @@ export function stackedBars(host: HTMLElement, cal: Calendar, w: Window, series:
   const bw = plotW / n;
   const barW = Math.max(1, Math.min(28, bw - (bw > 6 ? 2 : 1)));
   const y = (v: number) => m.t + (1 - v / max) * (height - m.t - m.b);
-  const svg = el('svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart' });
+  const svg = el('svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart', role: 'img', 'aria-label': ariaLabel });
   for (let i = 0; i <= 4; i++) {
     const v = (max * i) / 4;
     svg.appendChild(el('line', { x1: m.l, x2: width - m.r, y1: y(v), y2: y(v), class: i === 0 ? 'axis' : 'grid' }));

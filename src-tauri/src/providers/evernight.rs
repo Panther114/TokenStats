@@ -151,9 +151,10 @@ pub fn scan(roots: &[PathBuf], data: &mut HarnessData) {
 
     let mut seen = HashSet::new();
     for db in &databases {
+        data.roots.extend(opencode::backup_paths(db).iter().map(|p| p.display().to_string()));
         data.files += 1;
         let mut col = opencode::Collected::default();
-        match opencode::read_db(db, &mut col) {
+        match opencode::read_store(db, &mut col) {
             Ok(()) => opencode::emit(col, data, &mut seen, "Evernight", |m| !covered_by_export(m.ts, &m.provider)),
             Err(err) => data.errors.push(err),
         }

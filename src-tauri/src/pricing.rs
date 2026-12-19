@@ -411,6 +411,16 @@ mod tests {
     }
 
     #[test]
+    fn codex_custom_provider_uses_its_own_price_entry() {
+        let p = Pricing::embedded();
+        let (key, price) = p.find("deepseek-v4.1-flash", Some("opencode-go")).expect("opencode-go price");
+        assert_eq!(key, "opencode_go/deepseek-v4.1-flash");
+        assert!((price.input - 0.3).abs() < 1e-9);
+        assert!((price.output - 1.2).abs() < 1e-9);
+        assert!((price.cache_read - 0.006).abs() < 1e-9);
+    }
+
+    #[test]
     fn one_hour_cache_rate() {
         let price = Price { input: 1.0, output: 5.0, cache_write: 1.25, cache_read: 0.1, input_above: None, output_above: None, cache_write_above: None, cache_read_above: None, threshold: None };
         let u = Usage { cache_write: 10, cache_write_1h: 20, cache_read: 30, ..Default::default() };

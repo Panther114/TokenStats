@@ -3,6 +3,7 @@ import './diagnostics.css';
 import { appReady, appVersion, getProviders, loadReport, refreshPricing, resetProviders, setProviders } from './api';
 import { cumulativeChart, heatmap, hideTip, hourBars, stackedBars, widthHint, type Series } from './charts';
 import { Analytics, RANGES, isoDay, parseDay, rangeWindow, type CustomRange, type Metric, type ModelRow, type RangeKey, type Totals, type Window } from './compute';
+import { dailySeries, type DailyGroup } from './daily';
 import { compact, dateShort, duration, esc, hourLabel, hourRange, int, pct, pct2, rate, relativeTime, usd } from './format';
 import { DEFAULT_DIAG, chartCardHtml, controlsHtml, cycleChart, diagnose, overviewHtml, tableHtml, type DiagCfg } from './diagnostics';
 import { icon } from './icons';
@@ -15,6 +16,7 @@ interface Settings {
   range: RangeKey;
   metric: Metric;
   dailyMetric: 'tokens' | 'cost';
+  dailyGroup: DailyGroup;
   spendScale: 'linear' | 'log';
   custom: CustomRange | null;
   weekStart: 0 | 1;
@@ -25,12 +27,14 @@ interface Settings {
   diagCfg: Record<string, DiagCfg>;
 }
 
-const DEFAULTS: Settings = { theme: 'system', range: '30d', metric: 'tokens', dailyMetric: 'tokens', spendScale: 'linear', custom: null, weekStart: 1, heatmapColor: null, pricingCheckedAt: 0, diagProvider: 'all', diagMetric: 'cost', diagCfg: {} };
+const DEFAULTS: Settings = { theme: 'system', range: '30d', metric: 'tokens', dailyMetric: 'tokens', dailyGroup: 'harness', spendScale: 'linear', custom: null, weekStart: 1, heatmapColor: null, pricingCheckedAt: 0, diagProvider: 'all', diagMetric: 'cost', diagCfg: {} };
 const STORE_KEY = 'tokenstats.settings.v2';
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') };
+    const loaded = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') } as Settings;
+    if (loaded.dailyGroup !== 'harness' && loaded.dailyGroup !== 'model') loaded.dailyGroup = 'harness';
+    return loaded;
   } catch {
     return { ...DEFAULTS };
   }
@@ -229,19 +233,52 @@ function bindDiagnostics(): void {
 }
 
 function dailyTitle(): string {
-  return settings.dailyMetric === 'cost' ? 'Daily API-equivalent cost by harness' : 'Daily tokens by harness';
+  const by = settings.dailyGroup === 'model' ? 'model' : 'harness';
+  return settings.dailyMetric === 'cost' ? `Daily API-equivalent cost by ${by}` : `Daily tokens by ${by}`;
+}
+
+function dailyHint(w: Window): string {
+  const period = w.end - w.start + 1 > 120 ? 'Weekly totals' : 'Daily totals';
+  return settings.dailyGroup === 'model'
+    ? `${period} · top 10 models by ${settings.dailyMetric === 'cost' ? 'cost' : 'tokens'} · Others combined`
+    : period;
+}
+
+function dailyLegendHtml(w: Window): string {
+  return dailySeries(report!, w, settings.dailyMetric, settings.dailyGroup)
+    .map((s) => `<span${s.note ? ` title="${esc(s.note)}"` : ''}><i style="background:${s.color}"></i>${esc(s.label)}</span>`)
+    .join('');
 }
 
 function dailySection(w: Window): string {
   return `<section class="card card-pad" id="daily-section">
       <div class="card-title chart-controls">
-        <div><h3 id="daily-title">${dailyTitle()}</h3><div class="hint">${w.end - w.start + 1 > 120 ? 'Weekly totals' : 'Daily totals'}</div></div>
-        <div class="segmented small" role="group" aria-label="Daily chart metric">${(['tokens', 'cost'] as const)
-          .map((m) => `<button data-daily="${m}" aria-pressed="${settings.dailyMetric === m}" aria-controls="daily-chart">${m === 'cost' ? 'Cost' : 'Tokens'}</button>`)
-          .join('')}</div></div>
-      <div class="legend">${report!.harnesses.map((h, i) => `<span><i style="background:${color(i)}"></i>${esc(h.label)}</span>`).join('')}</div>
+        <div><h3 id="daily-title">${dailyTitle()}</h3><div class="hint" id="daily-hint">${esc(dailyHint(w))}</div></div>
+        <div class="daily-controls">
+          <div class="daily-control"><span class="control-label">Metric</span>
+            <div class="segmented small" role="group" aria-label="Daily chart metric">${(['tokens', 'cost'] as const)
+              .map((m) => `<button data-daily="${m}" aria-pressed="${settings.dailyMetric === m}" aria-controls="daily-chart">${m === 'cost' ? 'Cost' : 'Tokens'}</button>`)
+              .join('')}</div></div>
+          <div class="daily-control"><span class="control-label">Color by</span>
+            <div class="segmented small" role="group" aria-label="Daily chart color grouping">${(['harness', 'model'] as const)
+              .map((g) => `<button data-daily-group="${g}" aria-pressed="${settings.dailyGroup === g}" aria-controls="daily-chart">${g === 'model' ? 'Model' : 'Harness'}</button>`)
+              .join('')}</div></div>
+        </div></div>
+      <div class="legend" id="daily-legend">${dailyLegendHtml(w)}</div>
       <div class="chart-host" id="daily-chart" style="margin-top:8px"></div>
     </section>`;
+}
+
+/** Updates the existing controls and legend in place so keyboard focus stays on the clicked button. */
+function syncDailyChrome(w: Window): void {
+  const title = document.getElementById('daily-title');
+  if (title) title.textContent = dailyTitle();
+  const hint = document.getElementById('daily-hint');
+  if (hint) hint.textContent = dailyHint(w);
+  const legend = document.getElementById('daily-legend');
+  if (legend) legend.innerHTML = dailyLegendHtml(w);
+  document.querySelectorAll<HTMLButtonElement>('[data-daily]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.daily === settings.dailyMetric)));
+  document.querySelectorAll<HTMLButtonElement>('[data-daily-group]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dailyGroup === settings.dailyGroup)));
 }
 
 /** Replaces one section in place, so a local toggle does not rebuild the whole page. */
@@ -520,8 +557,8 @@ function drawDaily(w: Window): void {
   const daily = document.getElementById('daily-chart');
   if (!daily || !report || !A) return;
   const m = settings.dailyMetric;
-  const series: Series[] = report.harnesses.map((h, i) => ({ label: h.label, color: color(i), values: Array.from(A!.daySeries(i)[m].subarray(w.start, w.end + 1)) }));
-  stackedBars(daily, A.cal, w, series, m === 'cost' ? (v) => usd(v) : (v) => compact(v));
+  const series: Series[] = dailySeries(report, w, m, settings.dailyGroup);
+  stackedBars(daily, A.cal, w, series, m === 'cost' ? (v) => usd(v) : (v) => compact(v), `${dailyTitle()} — stacked bars`);
 }
 
 function drawHeatmaps(w: Window): void {
@@ -633,7 +670,7 @@ function bindChrome(): void {
 
 /** One delegated listener for the dashboard toggles; each updates only what it affects. */
 app.addEventListener('click', (e) => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-view],[data-diag-metric],[data-range],[data-daily],[data-spend-scale],[data-metric],[data-mfilter],[data-sort]');
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-view],[data-diag-metric],[data-range],[data-daily],[data-daily-group],[data-spend-scale],[data-metric],[data-mfilter],[data-sort]');
   if (!t || !report || !A) return;
   const d = t.dataset;
   if (d.view !== undefined) {
@@ -654,13 +691,14 @@ app.addEventListener('click', (e) => {
     settings.range = next;
     saveSettings();
     render();
-  } else if (d.daily !== undefined) {
-    settings.dailyMetric = d.daily as Settings['dailyMetric'];
+  } else if (d.daily !== undefined || d.dailyGroup !== undefined) {
+    if (d.daily !== undefined) settings.dailyMetric = d.daily as Settings['dailyMetric'];
+    if (d.dailyGroup !== undefined) settings.dailyGroup = d.dailyGroup as DailyGroup;
     saveSettings();
-    t.parentElement?.querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(button === t)));
-    document.getElementById('daily-title')!.textContent = dailyTitle();
     hideTip();
-    drawDaily(currentWindow());
+    const w = currentWindow();
+    syncDailyChrome(w);
+    drawDaily(w);
   } else if (d.spendScale !== undefined) {
     settings.spendScale = d.spendScale as Settings['spendScale'];
     saveSettings();

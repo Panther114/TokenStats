@@ -568,6 +568,24 @@ main {
   flex-wrap: wrap;
   gap: 6px 12px;
 }
+.daily-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.daily-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.control-label {
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -1087,6 +1105,12 @@ input[type='color']::-webkit-color-swatch {
   }
   .mini-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .daily-controls {
+    align-items: flex-start;
+  }
+  .daily-control {
+    justify-content: flex-start;
   }
 }
 @media (prefers-reduced-motion: reduce) {

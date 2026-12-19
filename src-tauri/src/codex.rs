@@ -31,19 +31,50 @@ pub struct FileData {
     pub parent_id: Option<String>,
     pub subagent: bool,
     pub meta_ts: Option<i64>,
+    /// Provider recorded in `session_meta.model_provider` (e.g. `openai` or `opencode-go`).
+    #[serde(default)]
+    pub provider: Option<String>,
     pub events: Vec<Ev>,
     pub prompts: Vec<i64>,
 }
 
+/// Isolated Codex worker homes live beside the primary `~/.codex` as `~/.codex-*`
+/// (for example `~/.codex-subagents`) and keep their rollouts in the usual `sessions/` tree.
+pub fn sibling_homes(base: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(base) else { return Vec::new() };
+    let mut homes: Vec<PathBuf> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(".codex-") {
+                return None;
+            }
+            let p = e.path();
+            (p.is_dir() && (p.join("sessions").is_dir() || p.join("archived_sessions").is_dir())).then_some(p)
+        })
+        .collect();
+    homes.sort();
+    homes
+}
+
 pub fn homes() -> Vec<PathBuf> {
-    if let Ok(v) = std::env::var("CODEX_HOME") {
-        let list: Vec<PathBuf> = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).collect();
-        if !list.is_empty() {
-            return list;
+    let base = crate::model::home_dir();
+    let mut out: Vec<PathBuf> = std::env::var("CODEX_HOME")
+        .ok()
+        .map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).collect())
+        .unwrap_or_default();
+    if out.is_empty() {
+        let h = base.join(".codex");
+        if h.is_dir() {
+            out.push(h);
         }
     }
-    let h = crate::model::home_dir().join(".codex");
-    if h.is_dir() { vec![h] } else { vec![] }
+    for h in sibling_homes(&base) {
+        if !out.contains(&h) {
+            out.push(h);
+        }
+    }
+    out
 }
 
 /// Returns (file, source dir) pairs; the active `sessions/` copy wins over `archived_sessions/`,
@@ -170,6 +201,12 @@ pub fn parse_file(path: &Path, src: &Path) -> std::io::Result<FileData> {
             "session_meta" if idx == 0 => {
                 fd.meta_id = payload.get("id").and_then(Value::as_str).map(String::from);
                 fd.meta_ts = ts;
+                fd.provider = payload
+                    .get("model_provider")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
                 if let Some(cwd) = payload.get("cwd").and_then(Value::as_str) {
                     fd.project = project_name(cwd);
                 }
@@ -336,7 +373,9 @@ pub fn merge(files: &[(PathBuf, FileData)], out: &mut HarnessData) {
             out.entries.push(Entry {
                 ts: e.ts,
                 model: e.model.clone(),
-                provider: Some("openai".into()),
+                // A Codex thread can use any Responses-compatible provider; price with the
+                // provider recorded in its metadata instead of assuming OpenAI.
+                provider: Some(fd.provider.clone().unwrap_or_else(|| "openai".into())),
                 session: fd.session.clone(),
                 project: fd.project.clone(),
                 usage: Usage {
@@ -358,5 +397,83 @@ pub fn merge(files: &[(PathBuf, FileData)], out: &mut HarnessData) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str, lines: &[&str]) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ts-codex-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("sessions");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("rollout-worker.jsonl"), lines.join("\n")).unwrap();
+        (dir, src)
+    }
+
+    fn merged(fd: FileData, dir: &Path, src: &Path) -> HarnessData {
+        let mut out = HarnessData::default();
+        merge(&[(src.join("rollout-worker.jsonl"), fd)], &mut out);
+        let _ = std::fs::remove_dir_all(dir);
+        out
+    }
+
+    #[test]
+    fn isolated_worker_rollouts_keep_provider_and_are_counted_once() {
+        // Shape of a non-ephemeral Codex app-server worker thread (e.g. the DeepSeek delegate):
+        // session metadata names a third-party Responses provider, and the token_count is also
+        // mirrored as a token_usage_record.
+        let lines = [
+            r#"{"timestamp":"2026-12-15T11:00:00.000Z","type":"session_meta","payload":{"id":"worker-1","cwd":"D:\\work\\Demo","originator":"deepseek_worker","model_provider":"opencode-go","source":"vscode"}}"#,
+            r#"{"timestamp":"2026-12-15T11:00:01.000Z","type":"turn_context","payload":{"model":"deepseek-v4.1-flash","cwd":"D:\\work\\Demo"}}"#,
+            r#"{"timestamp":"2026-12-15T11:00:02.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":120,"reasoning_output_tokens":40,"total_tokens":1120},"last_token_usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":120,"reasoning_output_tokens":40,"total_tokens":1120}}}}"#,
+            r#"{"timestamp":"2026-12-15T11:00:02.000Z","type":"token_usage_record","payload":{"response_id":"resp-worker-1","model":"deepseek-v4.1-flash","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":120,"reasoning_output_tokens":40,"total_tokens":1120},"thread_token_usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":120,"reasoning_output_tokens":40,"total_tokens":1120}}}"#,
+        ];
+        let (dir, src) = fixture("worker", &lines);
+        let fd = parse_file(&src.join("rollout-worker.jsonl"), &src).unwrap();
+        assert_eq!(fd.provider.as_deref(), Some("opencode-go"));
+        assert_eq!(fd.events.len(), 1);
+        assert_eq!(fd.events[0].model, "deepseek-v4.1-flash");
+
+        let out = merged(fd, &dir, &src);
+        assert_eq!(out.entries.len(), 1);
+        let e = &out.entries[0];
+        assert_eq!(e.model, "deepseek-v4.1-flash");
+        assert_eq!(e.provider.as_deref(), Some("opencode-go"));
+        assert_eq!(e.project, "Demo");
+        assert_eq!(e.session, "rollout-worker");
+        assert_eq!(e.usage.input, 400); // input_tokens are inclusive of cached input
+        assert_eq!(e.usage.cache_read, 600);
+        assert_eq!(e.usage.output, 120);
+        assert_eq!(e.usage.reasoning, 40);
+    }
+
+    #[test]
+    fn codex_sessions_without_model_provider_stay_on_openai() {
+        let lines = [
+            r#"{"timestamp":"2026-12-15T11:00:00.000Z","type":"session_meta","payload":{"id":"legacy-1","cwd":"D:\\work\\Demo"}}"#,
+            r#"{"timestamp":"2026-12-15T11:00:01.000Z","type":"turn_context","payload":{"model":"gpt-6.3-astra"}}"#,
+            r#"{"timestamp":"2026-12-15T11:00:02.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":20,"total_tokens":120},"last_token_usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":20,"total_tokens":120}}}}"#,
+        ];
+        let (dir, src) = fixture("legacy", &lines);
+        let fd = parse_file(&src.join("rollout-worker.jsonl"), &src).unwrap();
+        assert_eq!(fd.provider, None);
+        let out = merged(fd, &dir, &src);
+        assert_eq!(out.entries.len(), 1);
+        assert_eq!(out.entries[0].provider.as_deref(), Some("openai"));
+    }
+
+    #[test]
+    fn sibling_codex_homes_are_discovered_only_when_they_hold_sessions() {
+        let base = std::env::temp_dir().join(format!("ts-codex-homes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(".codex")).unwrap();
+        std::fs::create_dir_all(base.join(".codex-subagents").join("sessions")).unwrap();
+        std::fs::create_dir_all(base.join(".codex-empty")).unwrap();
+        std::fs::create_dir_all(base.join("not-codex").join("sessions")).unwrap();
+        assert_eq!(sibling_homes(&base), vec![base.join(".codex-subagents")]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

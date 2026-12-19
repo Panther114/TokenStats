@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 
 #[derive(Clone, Serialize, Deserialize)]
 enum Parsed {
@@ -127,7 +127,15 @@ impl Scanner {
                     }
                 }
                 "codex" => {
-                    for h in &roots {
+                    // Isolated Codex worker homes (`~/.codex-*`) are always included, even when
+                    // the provider was configured with explicit primary paths.
+                    let mut homes = roots.clone();
+                    for h in codex::sibling_homes(&crate::model::home_dir()) {
+                        if !homes.contains(&h) {
+                            homes.push(h);
+                        }
+                    }
+                    for h in &homes {
                         if h.is_dir() {
                             d.roots.push(h.display().to_string());
                             jobs.extend(codex::discover(h).into_iter().map(|(p, s)| (pi, Job::Codex(p, s))));
@@ -151,7 +159,10 @@ impl Scanner {
                             continue;
                         }
                         match opencode::db_path(&dir) {
-                            Some(db) => d.roots.push(db.display().to_string()),
+                            Some(db) => {
+                                d.roots.push(db.display().to_string());
+                                d.roots.extend(opencode::backup_paths(&db).iter().map(|p| p.display().to_string()));
+                            }
                             None => d.roots.push(dir.display().to_string()),
                         }
                         d.files += 1;

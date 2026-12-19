@@ -1,6 +1,6 @@
 {
   "name": "tokenstats",
-  "version": "1.4.4",
+  "version": "1.4.6",
   "private": true,
   "type": "module",
   "description": "TokenStats: unified token usage dashboard for Claude Code, Codex, OpenCode and DeepSeek Harness",
@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
-    "pricing": "node scripts/build-pricing.mjs"
+    "pricing": "node scripts/build-pricing.mjs",
+    "test": "node --test tests/daily.test.ts",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
